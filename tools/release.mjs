@@ -15,16 +15,24 @@ import { join, resolve } from "node:path"
 const root = resolve(import.meta.dirname, "..")
 process.chdir(root)
 const args = process.argv.slice(2)
-const mode = args[0] ?? "--dry-run"
+const mode = args[0] ?? "--github"
 assert(
-  args.length <= 1 && ["--dry-run", "--private", "--publish"].includes(mode),
-  "Usage: npm run release -- [--dry-run|--private|--publish]",
+  args.length <= 1 && ["--dry-run", "--github", "--npm", "--private", "--publish"].includes(mode),
+  "Usage: npm run build:release | npm run release [-- --npm]",
 )
 assert.equal(process.platform, "darwin", "Release builds require a Mac")
-const publish = mode === "--publish"
+const publish = mode === "--npm" || mode === "--publish"
 const upload = mode !== "--dry-run"
-const notarized =
-  publish && !!(process.env.REINKIT_MAC_IDENTITY || process.env.REINKIT_NOTARY_PROFILE)
+const useDeveloperId = !!(process.env.REINKIT_MAC_IDENTITY || process.env.REINKIT_NOTARY_PROFILE)
+const signingKeys = [
+  "REINKIT_KEYSTORE",
+  "REINKIT_KEY_ALIAS",
+  "REINKIT_STORE_PASSWORD",
+  "REINKIT_KEY_PASSWORD",
+  "REINKIT_ANDROID_CODE",
+]
+// Once any external signing option is set, require the complete configuration.
+const externalSigning = signingKeys.some((key) => process.env[key] !== undefined)
 const source = "Willis-Chen/reinkit"
 const repo = publish ? process.env.REINKIT_RELEASE_REPO || source : source
 const registry = "--registry=https://registry.npmjs.org/"
@@ -52,27 +60,23 @@ function preflight() {
   const target = JSON.parse(
     read("gh", "repo", "view", repo, "--json", "visibility,viewerPermission"),
   )
-  assert.equal(
-    target.visibility,
-    publish ? "PUBLIC" : "PRIVATE",
-    "Release repo visibility mismatch",
-  )
+  assert(["PRIVATE", "PUBLIC"].includes(target.visibility), "Unknown release repo visibility")
+  if (mode === "--private") assert.equal(target.visibility, "PRIVATE")
   assert(
     ["ADMIN", "MAINTAIN", "WRITE"].includes(target.viewerPermission),
     "GitHub write access required",
   )
-  if (publish) {
+  if (publish || target.visibility === "PUBLIC") {
     for (const key of [
-      ...(notarized ? ["REINKIT_MAC_IDENTITY", "REINKIT_NOTARY_PROFILE"] : []),
-      "REINKIT_KEYSTORE",
-      "REINKIT_KEY_ALIAS",
-      "REINKIT_STORE_PASSWORD",
-      "REINKIT_KEY_PASSWORD",
-      "REINKIT_ANDROID_CODE",
+      ...(useDeveloperId ? ["REINKIT_MAC_IDENTITY", "REINKIT_NOTARY_PROFILE"] : []),
+      ...(externalSigning ? signingKeys : []),
     ])
       assert(process.env[key], `Missing ${key}`)
-    if (notarized) assert(process.env.REINKIT_MAC_IDENTITY.startsWith("Developer ID Application:"))
-    assert(/^[1-9]\d*$/.test(process.env.REINKIT_ANDROID_CODE))
+    if (useDeveloperId)
+      assert(process.env.REINKIT_MAC_IDENTITY.startsWith("Developer ID Application:"))
+    if (externalSigning) assert(/^[1-9]\d*$/.test(process.env.REINKIT_ANDROID_CODE))
+  }
+  if (publish) {
     read("npm", "whoami", registry)
     const status = read(
       "curl",
@@ -86,6 +90,7 @@ function preflight() {
     )
     assert.equal(status, "404", "Check npm availability and version before publishing")
   }
+  return target.visibility
 }
 
 function notarize(file) {
@@ -124,8 +129,20 @@ function signApplication(directory) {
   run("spctl", "--assess", "--type", "execute", app)
 }
 
-if (upload) preflight()
+const visibility = upload ? preflight() : undefined
+const production = publish || visibility === "PUBLIC"
+const notarized = production && useDeveloperId
+const releaseApks = production && externalSigning
+// The archive address stays stable when a private release becomes public.
+// Only enable automatic installation for an already public release.
+const publicMonitor = visibility === "PUBLIC"
 console.log(`ReinKit ${tag} · ${mode} · ${process.arch}`)
+if (upload) console.log(`GitHub: ${repo} (${visibility}) · public npm: ${publish}`)
+console.log(`Monitor: ${repo}/${tag} · global auto-install: ${publicMonitor}`)
+console.log(
+  releaseApks ? "Android: external signing" : "Android: ReinKit debug signing for lab use",
+)
+if (!releaseApks) process.env.ORG_GRADLE_PROJECT_reinkitVersion = version
 run("make", "check")
 const dist = resolve("dist")
 const stage = mkdtempSync(join(dist, "release-build-"))
@@ -137,8 +154,8 @@ const packageName = `reinkit-${version}.tgz`
 const final = join(dist, `${tag}-${process.arch}-${mode.slice(2)}`)
 try {
   process.env.REINKIT_PACK_DIR = stage
-  const pack = [process.execPath, "tools/pack-npm.mjs", ...(publish ? ["--release"] : [])]
-  if (publish) run("make", "release-android", `REINKIT_VERSION=${version}`)
+  const pack = [process.execPath, "tools/pack-npm.mjs", ...(releaseApks ? ["--release"] : [])]
+  if (releaseApks) run("make", "release-android", `REINKIT_VERSION=${version}`)
   run(...pack)
   run(process.execPath, "apps/monitor/macos/build.mjs", "--distribution")
   if (notarized) signApplication(stage)
@@ -171,12 +188,24 @@ try {
       bytes: statSync(zip).size,
       sha256: digest(zip),
       notarized,
-      repo: publish ? repo : undefined,
+      repo,
     }),
   )
-  run(...pack, "--monitor")
+  run(
+    ...pack,
+    "--monitor",
+    ...(publicMonitor ? ["--auto-monitor"] : []),
+    ...(publish ? ["--publishable"] : []),
+  )
   renameSync(join(stage, packageName), join(assets, packageName))
-  run(process.execPath, "tools/release-test.mjs", assets)
+  run(
+    process.execPath,
+    "tools/release-test.mjs",
+    assets,
+    repo,
+    publicMonitor ? "auto" : "manual",
+    publish ? "npm" : "local",
+  )
   const preview = JSON.parse(
     read(
       "npm",
@@ -204,7 +233,7 @@ try {
   console.log(`Verified assets: ${final}`)
   if (upload) {
     assert.equal(read("git", "rev-parse", "HEAD"), head)
-    preflight()
+    assert.equal(preflight(), visibility, "Release repo visibility changed during the build")
     run(
       "gh",
       "release",
@@ -221,15 +250,19 @@ try {
         notarized
           ? "Developer ID signed and notarized."
           : "本版使用本地临时签名，未经 Apple 公证。请核对来源与校验值，仅在确认信任时按照 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开。",
-        publish ? "Android release APKs" : "Internal build · Android Debug APKs",
+        releaseApks
+          ? "Android Release APKs"
+          : "两份 Android APK 均使用 ReinKit 专用调试签名，仅供实验室使用。",
+        "Monitor 请下载 DMG 安装，或将同版本 ZIP 交给 reinkit install monitor 安装。",
       ].join("\n\n"),
       ...[...names, "checksums.json"].map((name) => join(final, name)),
     )
-    if (publish) {
-      // Confirm anonymous downloads work before exposing the corresponding npm version.
+    if (publicMonitor) {
+      // Private releases are not expected to be anonymously accessible yet.
       const downloaded = join(stage, "download.zip")
       run(
         "curl",
+        "--disable",
         "--fail",
         "--location",
         "--proto",
@@ -241,6 +274,8 @@ try {
         `https://github.com/${repo}/releases/download/${tag}/${prefix}.zip`,
       )
       assert.equal(digest(downloaded), digest(join(final, `${prefix}.zip`)))
+    }
+    if (publish) {
       run(
         "npm",
         "publish",

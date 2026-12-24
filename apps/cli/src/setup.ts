@@ -20,7 +20,7 @@ function available(name: string) {
 export async function doctor() {
   if (process.platform === "darwin") {
     try {
-      console.log("Monitor:", findMonitor() ?? "not installed · reinkit install monitor")
+      console.log("Monitor:", findMonitor() ?? "not installed · reinkit install monitor [ZIP]")
     } catch (error) {
       console.log("Monitor:", (error as Error).message)
     }
@@ -57,7 +57,7 @@ export async function doctor() {
 
 export async function install(args: string[]) {
   const [kind, value] = args
-  if (args.length === 1 && kind === "monitor") return console.log(await installMonitor())
+  if (args.length <= 2 && kind === "monitor") return console.log(await installMonitor(false, value))
   if (args.length <= 2 && kind === "web") {
     const engine = value ?? "chromium"
     if (engine !== "chromium" && engine !== "firefox" && engine !== "webkit")
@@ -77,6 +77,6 @@ export async function install(args: string[]) {
     return
   }
   throw new Error(
-    "Usage: reinkit install monitor | web [chromium|firefox|webkit] | harmony [VERSION|JAR]",
+    "Usage: reinkit install monitor [ZIP] | web [chromium|firefox|webkit] | harmony [VERSION|JAR]",
   )
 }

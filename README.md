@@ -16,13 +16,16 @@ ReinKit 通过 `DeviceSession` 让 Agent 观察界面、操作设备和查询执
 
 ### 安装 Monitor 和命令行
 
-Mac 上在完成下方开发环境配置后运行 `npm run release`，本地构建并验证同一版本的 DMG、ZIP、npm 包与校验清单。默认不上传。Apple Silicon 的产物位于 `dist/v0.1.0-arm64-dry-run/`。双击 DMG，将 Monitor 拖入应用程序即可。应用自带 Node 和 CLI，可在应用菜单中启用 `~/.local/bin/reinkit`。当前默认使用临时签名，详见[安装、首次信任和发布](docs/20-distribution.md)。
+Mac 上在完成下方开发环境配置后运行 `npm run build:release`，本地构建并验证同一版本的 DMG、ZIP、npm 包与校验清单。该命令不上传。Apple Silicon 的产物位于 `dist/v0.1.0-arm64-dry-run/`。双击 DMG，将 Monitor 拖入应用程序即可。应用自带 Node 和 CLI，可在应用菜单中启用 `~/.local/bin/reinkit`。当前默认使用临时签名，详见[安装、首次信任和发布](docs/20-distribution.md)。
 
-已有完整产物时，在产物目录执行以下命令可同时安装 CLI 和 Monitor。
+**发布命令会上传文件。** `npm run release` 会创建 GitHub Release，`npm run release -- --npm` 还会公开发布 npm 包。
+
+npm 包不含 Monitor。执行 `reinkit install monitor` 可匿名下载当前版本的公开附件。仓库私有时，有读取权限的用户可从 GitHub Release 单独下载 DMG 或 ZIP。已有完整构建产物时，可在产物目录离线安装 CLI 和 Monitor。
 
 ```sh
-REINKIT_MONITOR_ARCHIVE="$PWD/ReinKit-Monitor-0.1.0-arm64.zip" npm install -g --offline ./reinkit-0.1.0.tgz
+npm install -g --offline ./reinkit-0.1.0.tgz
 reinkit doctor
+reinkit install monitor ./ReinKit-Monitor-0.1.0-arm64.zip
 reinkit monitor
 ```
 
@@ -51,7 +54,7 @@ make check-ts
 
 开发 Android 还需要完整 JDK 17（含 jlink）、Android SDK Platform 37.0、Build Tools 36.0.0 和 Platform Tools。使用随库 Gradle Wrapper，无需全局 Gradle。编译和目标 SDK 为 37，最低运行版本为 API 26。各模块共享[版本目录](android/gradle/libs.versions.toml)。将 JAVA_HOME 与 ANDROID_HOME 指向安装目录，或复制 [local.mk.example](local.mk.example) 为本地的 local.mk 并填写路径。Android Studio 打开 `android/`，单独选择 JDK 17 和 SDK 目录。
 
-Shell 和 Companion 的 Debug APK 共用仓库内的 [ReinKit 专用调试密钥](android/signing/README.md)。从个人签名切换时，旧 Companion 可能无法覆盖更新。请先确认需要保留的数据，再在专用测试设备上手动卸载旧 Companion、安装新版本并重新部署 Shell。正式发布使用独立密钥。
+Shell 和 Companion 的 Debug APK 共用仓库内的 [ReinKit 专用调试密钥](android/signing/README.md)。从个人签名切换时，旧 Companion 可能无法覆盖更新。请先确认需要保留的数据，再在专用测试设备上手动卸载旧 Companion、安装新版本并重新部署 Shell。默认 npm 发行包使用同一组专用调试签名，面向实验室设备。需要 Android Release APK 时可配置独立密钥。
 
 ```sh
 make check-android

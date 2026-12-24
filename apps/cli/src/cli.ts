@@ -21,7 +21,7 @@ const usage = `ReinKit ${version}
 
   reinkit doctor
   reinkit monitor
-  reinkit install monitor | web [chromium|firefox|webkit] | harmony [VERSION|JAR]
+  reinkit install monitor [ZIP] | web [chromium|firefox|webkit] | harmony [VERSION|JAR]
   reinkit devices [adb://HOST:PORT | hdc://HOST:PORT | ios]
   reinkit android start|status|stop|restart|recover|companion TARGET
   reinkit mcp --stdio --view|--control|--text [--image] [--sequence] [--cua] TARGET...

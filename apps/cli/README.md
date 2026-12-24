@@ -1,22 +1,29 @@
 # ReinKit
 
-需要 Node.js 22+ 和 npm 10+。发行包内置 SDK、MCP、Android APK、iOS 模拟器 Runner 构建资源、鸿蒙入口、Web 驱动和 TypeScript 类型。安装不会连接设备或下载浏览器。开发包使用 Android Debug APK。
+ReinKit 提供 Android、iOS、HarmonyOS 和 Web 设备交互能力。一个包同时提供 CLI、ESM SDK、TypeScript 类型和 MCP 服务。需要 Node.js 22+ 和 npm 10+。
+
+全局安装命令行并检查本地环境。
 
 ```sh
-npm install --offline ./reinkit-0.1.0.tgz
-npx --offline reinkit doctor
-npx --offline reinkit --help
+npm install -g reinkit
+reinkit doctor
+reinkit --help
 ```
 
-项目内安装只提供 SDK 和命令行，不写应用程序目录。完整发行版支持 Mac 上的全局安装，带有同版本 ZIP 和 TGZ 时可离线使用。
+在现有项目中使用 SDK 时执行 `npm install reinkit`。包内含两份 Android APK、iOS 模拟器 Runner 构建资源、鸿蒙入口和 Web 驱动。默认使用 ReinKit 专用调试签名的 Android Debug APK，仅限实验室设备。安装不会连接设备或下载浏览器。
+
+## Monitor 桌面应用
+
+Monitor 单独分发。GitHub Release 私有时，全局安装不会自动下载 Monitor。已有权限的用户可以从 GitHub Release 取得对应的 DMG，或下载同版本、同架构的 ZIP 后交给 CLI 安装。
 
 ```sh
-REINKIT_MONITOR_ARCHIVE="$PWD/ReinKit-Monitor-0.1.0-arm64.zip" npm install -g --offline ./reinkit-0.1.0.tgz
-reinkit doctor
+reinkit install monitor ./ReinKit-Monitor-0.1.0-arm64.zip
 reinkit monitor
 ```
 
-公开发行版全局安装时会从对应 GitHub Release 下载 Monitor。设置 `REINKIT_SKIP_MONITOR=1` 或在 CI 中安装会跳过这一步。禁用安装脚本或下载失败时 CLI 仍可用，可运行 `reinkit install monitor` 补装。私有或离线包补装需再次指定 `REINKIT_MONITOR_ARCHIVE`。同版本应用会复用，已有其他版本请手动更新。Mac 需要 macOS 14.4+ 和对应架构的安装包。临时签名版未经 Apple 公证，仅在确认来源和校验值后按 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开。
+发行包固定记录目标仓库、版本、架构和 ZIP 校验信息。`reinkit install monitor` 会尝试匿名下载该版本附件，失败时提示手动安装。仓库转为公开后，只要原附件可下载，就能直接重试同一命令。CLI 不读取 GitHub 凭据，也不会调用 `gh` 登录。可用 `REINKIT_MONITOR_ARCHIVE` 指定本地 ZIP。命令行路径优先。安装器会校验大小、摘要和应用签名，复用同版本应用。已有其他版本请手动更新。Mac 需要 macOS 14.4+。临时签名版未经 Apple 公证，仅在确认来源和校验值后按 [Apple 指引](https://support.apple.com/zh-cn/102445) 打开。
+
+## SDK 和 CLI
 
 从项目导入 ESM 接口。
 

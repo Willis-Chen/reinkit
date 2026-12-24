@@ -21,6 +21,7 @@
     "test": "npm run build && node --test packages/*/test/*.test.mjs apps/monitor/service/test/*.test.mjs",
     "check": "npm run lint && npm test",
     "clean": "tsc -b --clean",
+    "build:release": "node tools/release.mjs --dry-run",
     "release": "node tools/release.mjs"
   },
   "devDependencies": {

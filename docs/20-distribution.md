@@ -3,22 +3,21 @@
 ## 从同一个版本安装
 
 - 只需要桌面应用时，下载匹配 Mac 架构的 DMG，把 ReinKit Monitor 拖到应用程序目录，再从那里打开。macOS 14.4 起支持。发行应用自带 Node、CLI、MCP 和对应版本的 SDK。应用菜单中的「启用 reinkit 命令行工具…」会按确认创建 `~/.local/bin/reinkit` 链接，保留现有文件，不编辑 shell 配置。移动应用后需要重新设置链接。
-- 已公开发布时，`npm install -g reinkit` 安装 CLI。Mac 上安装脚本还会尝试从该版本的 GitHub Release 获取 Monitor，放到 `~/Applications/ReinKit Monitor.app`。仅全局顶层安装执行。CI、`REINKIT_SKIP_MONITOR=1` 和禁用安装脚本时跳过。下载失败不影响 CLI，执行 `reinkit monitor` 可重试并打开，`reinkit install monitor` 只安装。
+- npm 发布后，`npm install -g reinkit` 安装 CLI。npm 包不含 Monitor 应用。GitHub Release 私有时，全局安装不会触发 Monitor 安装或请求私有仓库。
 - 项目内 `npm install reinkit` 提供 SDK 和命令行，不写应用程序目录。npm 方式需要 Node.js 22+ 和 npm 10+。构建和发布能否成功需要分开验证，公开包以实际发布为准。
 
 ### 本地或私有版本
 
-私有 GitHub Release 的附件需要仓库读取权限。使用已登录且有访问权限的 GitHub CLI 下载，或在浏览器中取得同一版本的 ZIP 与 TGZ。本地演练可直接进入输出目录，跳过下载。
+在浏览器中登录有读取权限的 GitHub 账号，从私有 Release 下载匹配版本和架构的 DMG 或 ZIP。DMG 可直接安装。使用 ZIP 时，先安装对应版本的 CLI，再执行以下命令。本地演练可直接在产物目录操作。
 
 ```sh
-gh release download v0.1.0 --repo Willis-Chen/reinkit --pattern '*.tgz' --pattern '*-arm64.zip' --pattern checksums.json
-export REINKIT_MONITOR_ARCHIVE="$PWD/ReinKit-Monitor-0.1.0-arm64.zip"
 npm install -g --offline ./reinkit-0.1.0.tgz
 reinkit doctor
+reinkit install monitor ./ReinKit-Monitor-0.1.0-arm64.zip
 reinkit monitor
 ```
 
-ZIP 的字节数和 SHA-256 固定在对应 TGZ 中。安装前核对来源，可以用 `shasum -a 256 文件名` 与 `checksums.json` 比对。安装器验证包标识、版本和代码签名，先在目标目录暂存再移动。用户目录和系统应用程序目录中同版本的有效应用会直接复用。已有不同版本或校验失败时保留原应用。升级请先退出旧版，再使用新 DMG 手动替换。卸载 npm 包保留桌面应用和个人数据。需要移除命令行链接时先确认它指向该应用。
+安装器优先使用命令行指定的 ZIP，其次使用 `REINKIT_MONITOR_ARCHIVE`。ZIP 的字节数和 SHA-256 固定在对应 TGZ 中。安装前核对来源，可以用 `shasum -a 256 文件名` 与 `checksums.json` 比对。安装器验证包标识、版本和代码签名，先在目标目录暂存再移动。用户目录和系统应用程序目录中同版本的有效应用会直接复用。已有不同版本或校验失败时保留原应用。升级请先退出旧版，再使用新 DMG 手动替换。卸载 npm 包保留桌面应用和个人数据。需要移除命令行链接时先确认它指向该应用。
 
 **首次打开** 默认构建使用临时签名，无法证明开发者身份，也没有 Apple 公证。确认来源可信且校验通过后，如果 macOS 提示无法验证开发者，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在系统设置的「隐私与安全性」中选择「仍要打开」。仅在系统提供该选项时操作。若系统提示文件损坏、含有恶意软件或受管理策略限制，请停止并联系发布者。安装器不修改系统安全设置。
 
@@ -43,17 +42,26 @@ ZIP 的字节数和 SHA-256 固定在对应 TGZ 中。安装前核对来源，�
 | 命令 | 行为 |
 |---|---|
 | `make pack-npm` | 快速制作独立 CLI / SDK 开发包，无 Monitor 下载清单 |
-| `npm run release` | 运行 `make check`，构建 DMG、ZIP 和 TGZ，校验镜像、应用签名及隔离安装，执行离线 npm 发布演练，写入 `dist/v版本-架构-dry-run/`，不上传 |
-| `npm run release -- --private` | 同样检查，使用 Android Debug APK 和 Mac 临时签名，上传私有 GitHub Release，不发 npm |
-| `npm run release -- --publish` | 生成带签名的 Android Release APK 和可公开发布的 TGZ，上传公开 GitHub Release，匿名回读 ZIP 并对照摘要，随后发布至公共 npm |
+| `npm run build:release` | 运行 `make check`，构建 DMG、ZIP 和 TGZ，校验镜像、应用签名及隔离安装，执行离线 npm 发布演练，写入 `dist/v版本-架构-dry-run/`，不上传 |
+| `npm run release` | 完成检查后在源码仓库创建 GitHub Release，沿用仓库可见性，不上传 npm |
+| `npm run release -- --npm` | 同时发布 GitHub Release 和公共 npm 包，支持源码仓库保持私有 |
 
-上传需要干净工作区，当前提交已推送到来源仓库 main，GitHub CLI 有写权限。版本号和标签不能重复使用。脚本不会提交、推送分支、变更仓库可见性或覆盖同名 Release。私有模式产物仅供内部试用。开发包、本地演练和私有版本的 Shell 与 Companion 统一使用[仓库调试密钥](../android/signing/README.md)。换构建机不会切换调试身份。调试密钥对仓库读者可见，不能作为发行身份。
+**同一个版本选择一条上传命令。** `npm run release` 现在会上传，旧的本地演练命令 `npm run release -- --dry-run` 仍可用。`--private` 兼容旧的仅私有仓库上传方式，`--publish` 是 `--npm` 的别名。上传需要干净工作区，当前提交已推送到来源仓库 main，GitHub CLI 有写权限。脚本不修改仓库可见性，不覆盖同名 Release。
 
-公开模式另需以下配置，凭据只从本机安全环境提供。
+### 私有 GitHub 和公共 npm
 
-- GitHub 源码库可以保持私有。用 `REINKIT_RELEASE_REPO=组织名/公开制品库` 指定单独的、已初始化的公开仓库。公开仓库的标签基于其默认分支。未指定时检查源码库是否公开。
-- 先为公共 npm registry 完成登录，确认有 `reinkit` 包名和发布权限。按账户设置可能还需要二次验证。脚本指定公共 registry，避免误发到本机默认私库。
-- Android 的两份 APK 共用长期保管的密钥。设置 `REINKIT_KEYSTORE`、`REINKIT_KEY_ALIAS`、`REINKIT_STORE_PASSWORD`、`REINKIT_KEY_PASSWORD` 和递增的 `REINKIT_ANDROID_CODE`。正式密钥库放在仓库外，密钥变化会影响已安装 Companion 的升级。构建会校验两份 APK 的签名一致，并拒绝使用仓库调试证书发布。
+默认使用源码仓库创建 Release。私有 Release 的 DMG 和 ZIP 由 GitHub 控制访问。发行 TGZ 会写入目标仓库名、版本、架构、大小、SHA-256 和公证状态。即使仓库私有，其名称也会随 npm 包公开。公共 npm 只发布一个包 `reinkit`，内部工作区随包提供。包内文件任何人都能下载，包括 CLI 和 SDK 的 JavaScript、Android APK、iOS 模拟器和鸿蒙所需的部分源码。发布前请检查实际 TGZ 内容。
+
+未安装且未指定本地 ZIP 时，`reinkit install monitor` 按版本和架构生成固定的 GitHub Release 地址，匿名下载一次。安装器不查询仓库可见性，不使用 GitHub 令牌、Cookie 或 GitHub CLI。附件不可访问时会提示手动安装。以后开放仓库并保留同一份 ZIP，用户可重试该命令，无需重新发布 npm 包。
+
+仅在发布时目标仓库已经公开的版本才会启用 Mac 顶层全局安装时的自动下载。CI、`REINKIT_SKIP_MONITOR=1` 和禁用安装脚本时跳过自动下载。需要独立制品库时，`--npm` 模式可通过 `REINKIT_RELEASE_REPO=组织名/仓库名` 指定目标仓库。
+
+### 签名与账号
+
+默认发布实验室版本。两个 Android Debug APK 使用 [ReinKit 专用调试签名](../android/signing/README.md)，构建时核对证书指纹。npm 包和 Monitor 只带 APK，不带密钥库。Android 正式签名和 Mac Developer ID 可独立选配。凭据只从本机安全环境提供。
+
+- 发布 npm 前先为公共 npm registry 完成登录，确认有 `reinkit` 包名和发布权限。按账户设置可能还需要二次验证。脚本指定公共 registry，避免误发到本机默认私库。
+- 如需改用 Android Release APK，请在发布 npm 或公开 GitHub Release 时同时设置 `REINKIT_KEYSTORE`、`REINKIT_KEY_ALIAS`、`REINKIT_STORE_PASSWORD`、`REINKIT_KEY_PASSWORD` 和递增的 `REINKIT_ANDROID_CODE`。只提供部分配置时会停止，避免意外换回调试签名。正式密钥库放在仓库外，密钥变化会影响已安装 Companion 的升级。构建会校验两份 APK 的签名一致，并拒绝使用仓库调试证书发布。
 - **Mac Developer ID 可选**。默认只做本地临时签名。需要正式验证开发者身份时，同时设置 `REINKIT_MAC_IDENTITY` 和 `REINKIT_NOTARY_PROFILE`。脚本将调用 codesign 和 notarytool，验证并装订公证结果。
 
-GitHub 和 npm 分两步发布。若 GitHub 已成功而 npm 失败，保留原始产物，检查公开下载、摘要和 npm 上版本状态。确认该版本未发布后，可对已验证的同一份 TGZ 单独执行 `npm publish 文件名.tgz --registry=https://registry.npmjs.org/ --access public --ignore-scripts`，不要重新构建同一版本。
+GitHub 和 npm 分两步发布。若 GitHub 已成功而 npm 失败，保留原始产物，检查 TGZ 摘要和 npm 上版本状态，使用远程 ZIP 时还需检查公开下载。确认该版本未发布后，可对已验证的同一份 TGZ 单独执行 `npm publish 文件名.tgz --registry=https://registry.npmjs.org/ --access public --ignore-scripts`，不要重新构建同一版本。

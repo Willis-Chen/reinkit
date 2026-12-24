@@ -71,20 +71,32 @@ export function findMonitor(): string | undefined {
   return undefined
 }
 
-async function unpack(stage: string, artifact: NonNullable<Distribution["reinkitMonitor"]>) {
+async function unpack(
+  stage: string,
+  artifact: NonNullable<Distribution["reinkitMonitor"]>,
+  local?: string,
+) {
   const archive = join(stage, "monitor.zip")
-  const local = process.env.REINKIT_MONITOR_ARCHIVE
   const remote = async () => {
+    const file = `ReinKit-Monitor-${version}-${artifact.arch}.zip`
+    const manual = `Download ${file} manually and run reinkit install monitor <path-to-zip>.`
     if (
       !artifact.repo ||
       process.env.REINKIT_OFFLINE === "1" ||
       process.env.npm_config_offline === "true"
     )
-      throw new Error("Set REINKIT_MONITOR_ARCHIVE to the matching release ZIP")
-    const url = `https://github.com/${artifact.repo}/releases/download/v${version}/ReinKit-Monitor-${version}-${artifact.arch}.zip`
-    const response = await fetch(url, { signal: AbortSignal.timeout(600000) })
+      throw new Error(`Monitor download unavailable offline or without a release source. ${manual}`)
+    const releases = `https://github.com/${artifact.repo}/releases`
+    const url = `${releases}/download/v${version}/${file}`
+    const help = `Check ${releases}/tag/v${version}. ${manual}`
+    let response: Response
+    try {
+      response = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(600000) })
+    } catch (cause) {
+      throw new Error(`Monitor download failed. ${help}`, { cause })
+    }
     if (!response.ok || !response.body || !response.url.startsWith("https:"))
-      throw new Error(`Monitor download failed (${response.status})`)
+      throw new Error(`Monitor download failed (HTTP ${response.status}). ${help}`)
     return Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>)
   }
   const input = local ? createReadStream(local) : await remote()
@@ -110,7 +122,7 @@ async function unpack(stage: string, artifact: NonNullable<Distribution["reinkit
   return app
 }
 
-export async function installMonitor(open = false) {
+export async function installMonitor(open = false, local = process.env.REINKIT_MONITOR_ARCHIVE) {
   if (process.platform !== "darwin") throw new Error("Monitor requires macOS 14.4+")
   let app = findMonitor()
   if (!app) {
@@ -120,7 +132,7 @@ export async function installMonitor(open = false) {
     mkdirSync(dir, { recursive: true })
     const stage = mkdtempSync(join(dir, ".reinkit-"))
     try {
-      const bundle = await unpack(stage, artifact)
+      const bundle = await unpack(stage, artifact, local)
       app = findMonitor()
       if (!app) {
         app = join(dir, name)

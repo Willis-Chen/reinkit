@@ -76,8 +76,11 @@ try {
     ...app,
     name,
     engines,
-    private: !release,
-    scripts: { postinstall: "node dist/postinstall.js" },
+    private: !process.argv.includes("--publishable"),
+    scripts:
+      monitor?.repo && process.argv.includes("--auto-monitor")
+        ? { postinstall: "node dist/postinstall.js" }
+        : undefined,
     reinkitMonitor: monitor,
     bin: { reinkit: "./dist/cli.js" },
     bundleDependencies: true,
@@ -96,6 +99,14 @@ try {
   }
   mkdirSync(output, { recursive: true })
   const [result] = pack(stage, "--pack-destination", output)
+  assert(
+    !result.files.some(({ path }) =>
+      /(?:^|\/)(?:[^/]*\.app\/|[^/]*monitor[^/]*\.(zip|dmg)$|\.npmrc$|\.env(?:\.|$)|[^/]*\.(keystore|jks|p12|pfx|key|pem)$)/i.test(
+        path,
+      ),
+    ),
+    "Desktop bundles and credentials must stay out of the npm package",
+  )
   assert.deepEqual(new Set(result.bundled), installed)
   console.log(join(output, result.filename))
 } finally {
