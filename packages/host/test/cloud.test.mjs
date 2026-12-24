@@ -134,3 +134,14 @@ test("UiAutomation recovery requires a single provider-approved helper and a cur
   await assert.rejects(run(), /abort/i)
   assert.equal(commands.filter((c) => c.includes("kill -TERM")).length, 1)
 })
+
+test("cold bootstrap reports RUNTIME_APK_MISSING when shell.apk is absent", async (t) => {
+  t.mock.method(AdbTransport.prototype, "shell", async (cmd) => {
+    assert.ok(cmd.startsWith("id -u;"))
+    return "2000\nDEMO\n34\n0\n"
+  })
+  await assert.rejects(
+    prepareCloudConnection(item, "192.0.2.1:5555", empty, signal),
+    /RUNTIME_APK_MISSING/,
+  )
+})

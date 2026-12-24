@@ -64,6 +64,10 @@ final class Fleet: ObservableObject {
 
   let mcp = MCPController()
   let cloud = CloudCatalog()
+  let plugins = PluginCatalog()
+  @Published var showsSettings = false {
+    didSet { if showsSettings { cancelContacts() } }
+  }
   @Published private(set) var cloudAvailable = false
   @Published var cloudWarning: String?
   @Published private(set) var creatingWeb = false
@@ -145,6 +149,7 @@ final class Fleet: ObservableObject {
     creatingWeb = false
     cloudAvailable = false
     cloud.reset()
+    plugins.closed()
     ownedWeb.removeAll()
     running = false
     refreshing = false
@@ -236,8 +241,11 @@ final class Fleet: ObservableObject {
           tile.disconnect("设备已离线，请检查连接。")
         }
       }
+    } else if event.type == "plugins" {
+      plugins.receive(event)
     } else if event.type == "cloudAvailable" {
-      cloudAvailable = true
+      cloudAvailable = event.available ?? true
+      cloud.reset()
     } else if event.type == "cloudWarning" || event.type == "cloudLost" {
       cloudWarning = event.message
       if event.type == "cloudLost", let tile = tiles.first(where: { $0.selected == event.serial }) {

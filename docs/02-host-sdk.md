@@ -61,6 +61,7 @@ ReinKit 自己管理的本机数据统一放在当前用户的 `~/.reinkit/`。�
 | 目录 | 内容与生命周期 |
 |---|---|
 | `config/` | 用户设置。Monitor 在 `adb-sources.json` 中保存额外的 ADB 地址，不保存 HDC 会话地址或控制授权 |
+| `plugins/` | 每个外置插件的安装目录为 `<id>/`，独立管理 npm 依赖。清理缓存时保留 |
 | `logs/` | 为按需启用的诊断日志预留。不得写入凭据、用户输入、录音或完整屏幕 |
 | `files/` | 为用户明确要求 ReinKit 保留的文件预留。清缓存时须保留 |
 | `cache/` | `ffmpeg/` 是按摘要验证的投屏编码器，`ios/` 是可重建的模拟器 Runner，`harmony/` 包含导入的驱动和配套绑定。清理鸿蒙缓存后需要重新导入并准备驱动 |
@@ -72,6 +73,60 @@ TypeScript 宿主使用 [`reinkitDirectory`](../packages/host/src/storage.ts)。
 升级后，Monitor 首次读取旧版应用偏好时先写入新文件，成功后再移除旧的 `adbSources` 键。请让 MCP 服务与 stdio 转接进程使用同一版本并重新启动，旧套接字不会迁移。iOS 缓存按需重建，旧缓存不自动删除。已有鸿蒙离线部署见[驱动准备](18-harmony.md)。
 
 用户显式选择的导入、导出路径，开发检出的构建产物，操作系统的进程互斥锁，ADB、Xcode 和第三方 MCP 客户端各自维护的文件仍由原所有者管理。设备端的目录不受本机路径调整影响。
+
+### 外置插件 v1
+
+可信宿主通过 `@reinkit/host` 管理本机插件。Agent 和 MCP 无权安装、启停或移除插件。v1 支持 `cloudProvider`，其 npm 包的 `package.json` 示例如下。
+
+```json
+{
+  "name": "@example/cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "reinkit": {
+    "apiVersion": 1,
+    "id": "example-cloud",
+    "cloudProvider": "./lib/index.mjs"
+  }
+}
+```
+
+`apiVersion` 必须为数字 1，`id` 必须匹配 `/^[a-z0-9][a-z0-9-]{0,63}$/`。ESM 入口导出 `createProvider()`，返回实现 [CloudProvider](../packages/host/src/cloud.ts) 的对象。入口是包内相对路径，只接受 `.mjs` 或 `.js`。安装和加载均拒绝 `..`、安装目录重定向、指向包外的符号链接和不兼容版本。入口在加载时才执行，插件与宿主拥有相同权限。
+
+| Host 接口 | 行为 |
+|---|---|
+| `listPlugins(): InstalledPlugin[]` | 只读本机配置，缺失时返回空数组 |
+| `installPlugin(spec, { registry?, disabled? }?): Promise<InstalledPlugin>` | 按 npm 规格、目录或本地 TGZ 暂存安装。新插件默认启用，重装保留启用状态 |
+| `updatePlugins(id?): Promise<InstalledPlugin[]>` | 按记录的来源更新指定插件或全部插件，拒绝更新过程中改变 ID |
+| `setPluginEnabled(id, enabled): InstalledPlugin`、`removePlugin(id): void` | 启用前复核入口并拒绝冲突。移除时删除对应目录与配置项 |
+| `hasBundledCloudProvider(entry: URL): boolean` | 检查本地随包入口是否存在，不执行模块 |
+| `loadConfiguredCloudProvider(bundledEntry?: URL, options?: { retainFiles?: boolean })` | 优先使用存在的随包入口，否则复核唯一启用的插件。异步返回 `CloudProvider` 或 `undefined`，冲突或校验失败时抛错 |
+| `resolveCloudArtifacts(serviceDir: URL): URL` | 根据与 service 同级的 `android/shell.apk` 是否存在，选择 `android/` 或 `runtime/` |
+
+`config/plugins.json` 以 `0600` 原子写入，示例如下。未指定仓库时省略 `registry`。本地包的 `source` 使用 `local` 保存绝对路径，代替 `spec`。
+
+```json
+{
+  "version": 1,
+  "plugins": {
+    "example-cloud": {
+      "id": "example-cloud",
+      "package": "@example/cloud",
+      "version": "1.0.0",
+      "apiVersion": 1,
+      "capabilities": ["cloudProvider"],
+      "entry": "node_modules/@example/cloud/lib/index.mjs",
+      "enabled": true,
+      "source": { "spec": "@example/cloud@latest", "registry": "https://registry.example.org/" },
+      "installedAt": "2026-01-01T00:00:00.000Z"
+    }
+  }
+}
+```
+
+Host 在私有 `plugins/` 下创建独立暂存目录，禁用 npm 安装脚本、命令链接、审计、捐赠提示及开发依赖，本地目录按包复制。每次校验通过后，将依赖树移入 `plugins/<id>/`，用原子重命名切换该目录内的 `node_modules` 链接。配置发布失败时恢复原链接。配置中的 `entry` 相对该 ID 目录，加载时与已安装清单核对，解析后的真实路径还必须位于插件包内。显式加载随包模块的 `loadCloudProvider(entry: URL)` 仍可单独使用。
+
+同时管理安装与云会话的 Monitor 会传入 `retainFiles: true`。在同一 Host 进程中，更新或移除仍在使用的插件会立即保存配置，旧版本文件延后到提供方 `close()` 时清理。该保护只覆盖进程内操作，详见 [Monitor 插件设置](16-monitor.md#设置--插件)。
 
 ## 1. 谁拥有哪一份状态
 

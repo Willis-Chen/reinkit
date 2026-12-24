@@ -96,6 +96,9 @@ struct MonitorView: View {
       .tint(accent).preferredColorScheme(.dark)
       .frame(minWidth: 900, minHeight: 650)
       .sheet(isPresented: $showSources) { DeviceSources(fleet: model) }
+      .sheet(isPresented: $model.showsSettings) {
+        PluginSettings(fleet: model, catalog: model.plugins)
+      }
       .alert(
         "云真机",
         isPresented: Binding(
@@ -186,6 +189,17 @@ struct MonitorView: View {
     }.padding(.horizontal, 14).frame(height: 46)
   }
 
+  private var settingsButton: some View {
+    Button {
+      model.showsSettings = true
+    } label: {
+      Image(systemName: "gearshape").font(.system(size: 15))
+        .frame(width: 24, height: 26).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).help("设置与插件 (⌘,)")
+    .accessibilityLabel("设置与插件").accessibilityIdentifier("monitor.settings")
+  }
+
   private var wallToolbar: some View {
     HStack(spacing: 12) {
       sidebarButton
@@ -231,6 +245,7 @@ struct MonitorView: View {
           model.stopAll()
         }
       }.disabled(model.tiles.isEmpty)
+      settingsButton
     }
   }
 
@@ -276,6 +291,7 @@ struct MonitorView: View {
         Image(systemName: "ellipsis.circle").font(.system(size: 15))
       }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("投屏操作").help("停止当前或全部投屏")
+      settingsButton
     }.overlay {
       HStack(spacing: 10) {
         if model.tiles.count > 1 { stepButton(-1) }

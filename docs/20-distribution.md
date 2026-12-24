@@ -21,9 +21,22 @@ reinkit monitor
 
 **首次打开** 默认构建使用临时签名，无法证明开发者身份，也没有 Apple 公证。确认来源可信且校验通过后，如果 macOS 提示无法验证开发者，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在系统设置的「隐私与安全性」中选择「仍要打开」。仅在系统提供该选项时操作。若系统提示文件损坏、含有恶意软件或受管理策略限制，请停止并联系发布者。安装器不修改系统安全设置。
 
+### 单独分发云真机插件
+
+标准 Monitor 无需内置任何云服务地址或插件。将符合 [v1 清单](02-host-sdk.md#外置插件-v1) 的 ESM 包单独发布到 npm 仓库，或提供已构建的目录、TGZ。安装和更新需要本机 PATH 中可用的 npm，安装脚本不会运行。依赖若未随包提供，仍需 npm 缓存或仓库访问权限。请在可信来源核对包和依赖后再启用，外置代码不属于应用签名覆盖范围。
+
+```sh
+reinkit plugin install ./example-cloud.tgz --disabled
+reinkit plugin list
+reinkit plugin enable example-cloud
+reinkit doctor
+```
+
+插件由当前用户管理，应用升级不会覆盖 `~/.reinkit/plugins/<id>/` 和 `~/.reinkit/config/plugins.json`。指定仓库用 `plugin install <spec> --registry <url>`，认证沿用 npm 配置，不要在 URL 中放凭据。更新、切换和卸载见 [CLI 说明](../apps/cli/README.md#管理外置云真机插件)。重启 Monitor 后生效。定制发行包若随应用提供 `Contents/Resources/cloud-provider/index.mjs`，该入口优先。发行构建的云设备连接与 CLI 共用 `Contents/Resources/android/` 内的两份 APK。
+
 ## 每个平台准备什么
 
-`reinkit doctor` 只检查本机文件、可执行程序和缓存，不连接设备或验证授权。各入口保留独立的代码和权限，复用本机兼容资源，不启动常驻管理服务。安装器不会创建模拟器、启动 ADB/HDC Server 或自动部署手机端应用。
+`reinkit doctor` 只检查本机文件、可执行程序和缓存，列出外置插件的配置状态，不执行插件代码、连接设备或验证授权。各入口保留独立的代码和权限，复用本机兼容资源，不启动常驻管理服务。安装器不会创建模拟器、启动 ADB/HDC Server 或自动部署手机端应用。
 
 | 平台 | 运行条件与准备入口 |
 |---|---|
