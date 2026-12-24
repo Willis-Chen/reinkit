@@ -111,9 +111,9 @@ if (result.status === "dispatched") {
 
 ## 在 Monitor 中观看和接管
 
-操作员在受信宿主上决定是否共享。SDK 和 stdio 默认不发布会话。普通 Web 操作不需要安装 Monitor 或 FFmpeg。共享时使用 Playwright 1.64 的 `page.screencast`，要求**运行 Web 会话的进程**可以从 PATH 找到带 libx264 的 FFmpeg。macOS 客户端复用现有 H.264 播放器。
+操作员在受信宿主上决定是否共享。SDK 和 stdio 默认不发布会话。普通 Web 操作不需要安装 Monitor 或 FFmpeg。共享时使用 Playwright 1.64 的 `page.screencast`，要求**运行 Web 会话的进程**可以通过受校验的本机缓存或 PATH 找到带 libx264 的 FFmpeg。macOS 客户端复用现有 H.264 播放器。
 
-**从界面创建。** 打开 Monitor，按 ⌘N 或点「添加设备」，选择「Web」。运行 `make install-web` 可安装默认无窗口的 Chromium。双击启动的 Monitor 使用 Playwright 的用户缓存。要在该模式下使用三种引擎和独立浏览器窗口，在仓库根目录运行 `PLAYWRIGHT_SKIP_BROWSER_GC=1 node node_modules/playwright-core/cli.js install chromium firefox webkit`。应用包带有驱动，引擎和 FFmpeg 需另装。前文 `make install-web-engines` 的工作区缓存仅供指定了 `PLAYWRIGHT_BROWSERS_PATH` 的进程使用。
+**从界面创建。** 打开 Monitor，按 ⌘N 或点「添加设备」，选择「Web」。运行 `make install-web` 可安装默认无窗口的 Chromium。双击启动的 Monitor 使用 Playwright 的用户缓存。要在该模式下使用三种引擎和独立浏览器窗口，在仓库根目录运行 `PLAYWRIGHT_SKIP_BROWSER_GC=1 node node_modules/playwright-core/cli.js install chromium firefox webkit`。应用包带有驱动。创建会话时缺少引擎会按需下载，投屏时会准备 FFmpeg。SDK 默认不下载，托管 URL 可显式传入 `installMissing: true`。可通过 `reinkit install web [引擎名]` 提前准备。详见[安装与发布](20-distribution.md)。前文 `make install-web-engines` 的工作区缓存仅供指定了 `PLAYWRIGHT_BROWSERS_PATH` 的进程使用。
 
 1. 填写完整的 HTTP(S) 起始网址。默认允许该来源。若页面依赖其他 API、静态资源或跳转来源，在「额外来源」逐个填入协议、主机与可选端口，用逗号分隔。
 2. 选择引擎和视口预设，或直接编辑宽、高。默认 1280 × 720，每一边为 2 到 8192 的整数，单位为 CSS 像素。预设中的窄视口只改变布局尺寸。浏览器使用桌面环境。

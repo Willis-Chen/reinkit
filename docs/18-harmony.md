@@ -86,7 +86,15 @@ Host 调用 `openMedia` 时可传入 `options: { quality: "high", codec: "avc1",
 
 ### 可选的本地视频准备
 
-从 [HOScrcpy 发布页](https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy/releases)获取有权使用的原包。当前清单固定两组发布标签和实际 JAR 版本，分别为 `v1.0.16-beta` 对应 `1.0.18-beta`、`v1.0.18-beta` 对应 `1.0.20-beta`。仅需导入选用的一版。默认缓存为 `~/.reinkit/cache/harmony/`。升级时保留旧目录 `~/.cache/reinkit/harmony/`，不会自动执行或搬移其中的驱动。使用下方命令将原包导入新目录并重新准备，或通过现有的 `REINKIT_HARMONY_CACHE` 显式指定旧目录。准备与使用进程应共享该目录。
+使用发行版的 `reinkit install harmony`，从 [HOScrcpy 发布页](https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy/releases) 直接下载固定版本的原包。默认选择 ReinKit 已支持的 `1.0.20-beta`，无需手动查找 JAR 或填写标签。下载只发生在显式安装时，安装器校验文件长度和 SHA-256 后写入缓存。重复安装会复核缓存并直接复用，校验失败的下载不会替换本机文件。安装不会连接设备、执行 JAR 或自动授权。
+
+```sh
+reinkit install harmony
+reinkit install harmony 1.0.18-beta  # 可选，安装指定版本
+reinkit install harmony ./hosScrcpy-1.0.20-beta.jar  # 可选，离线导入
+```
+
+当前清单固定两组发布标签和实际 JAR 版本，分别为 `v1.0.16-beta` 对应 `1.0.18-beta`、`v1.0.18-beta` 对应 `1.0.20-beta`。仅需导入选用的一版。默认缓存为 `~/.reinkit/cache/harmony/`。升级时保留旧目录 `~/.cache/reinkit/harmony/`，不会自动执行或搬移其中的驱动。使用下方命令将原包导入新目录并重新准备，或通过现有的 `REINKIT_HARMONY_CACHE` 显式指定旧目录。准备与使用进程应共享该目录。
 
 ```sh
 make harmony-driver-import PACKAGE="$HOME/Downloads/hosScrcpy-1.0.20-beta.jar"
@@ -172,7 +180,7 @@ Host 只向调用方交付 [`Device` 和 `DeviceSession`](../packages/host/src/i
 ### 3.1 发布与离线准备
 
 1. **仓库只维护清单、适配代码和合成样例。** [驱动清单](../packages/host/src/harmony/drivers.ts)目前包含发布标签、版本、长度和 SHA-256。扩展兼容矩阵时应包括来源、包版本、整包 SHA-256、适配器版本、主机 OS 与 CPU、Java 与 HDC 版本条件、设备系统/API/ABI、能力、启动方式、健康检查和清理方式。独立部署时还需声明包内相对路径、组件摘要、目标文件名及配套版本。未验证的组合没有默认匹配。
-2. **可信部署器导入。** 显式指定官方原包。具备分发授权的团队可预热内部制品库，离线环境可使用同一原包和受信清单。首次接入新版本先核实来源、可用的厂商签名与分发授权，再审核和固定摘要。禁止把现场收集的文件自行加入信任清单。
+2. **可信部署器导入。** 显式执行安装命令从上游获取固定版本，或手动指定官方原包。具备分发授权的团队可预热内部制品库，离线环境可使用同一原包和受信清单。首次接入新版本先核实来源、可用的厂商签名与分发授权，再审核和固定摘要。禁止把现场收集的文件自行加入信任清单。
 3. **按摘要缓存。** 将通过校验的包放在执行机用户私有缓存下，按包摘要去重。写入临时文件后原子发布。启动前复核摘要，缓存损坏就拒绝使用。离线缺包直接报告，设备发现和普通操作不触发网络下载。仓库、npm 包、Monitor 安装包和日志均不收录原始驱动或本机绝对路径。
 4. **锁定与升级。** 每个运行实例固定整套版本。新版本先跑兼容性矩阵，排空旧实例后才切换。失败时撤销本次变更，回到仍受信且匹配的上一套，重新握手。活动会话不热换组件，过期缓存只删除无人引用的版本。
 

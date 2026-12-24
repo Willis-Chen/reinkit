@@ -108,7 +108,10 @@ func readPacket(from pipe: FileHandle) throws -> (Event, Data)? {
 @MainActor
 final class Bridge {
   static var simulatorRuntime: String? {
-    Bundle.main.resourceURL?.appendingPathComponent("ios/src/main.mjs").path
+    guard let resources = Bundle.main.resourceURL else { return nil }
+    let bundled = resources.appendingPathComponent("node_modules/@reinkit/ios/src/main.mjs")
+    return FileManager.default.fileExists(atPath: bundled.path)
+      ? bundled.path : resources.appendingPathComponent("ios/src/main.mjs").path
   }
 
   private let child = Process()

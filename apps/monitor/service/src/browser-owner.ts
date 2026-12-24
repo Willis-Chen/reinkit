@@ -46,6 +46,7 @@ export class BrowserOwner {
       throw new Error("INVALID_OPTIONS")
     const device = new BrowserDevice("monitor", {
       url: site.href,
+      installMissing: true,
       engine,
       headed,
       viewport: { width, height },
@@ -90,6 +91,10 @@ export function creationError(error: unknown) {
     case "ORIGIN_DENIED":
     case "INVALID_ORIGIN":
       return "请检查额外授权来源，每项只填写协议、主机和端口。"
+    case "FFMPEG_REQUIRED":
+      return "缺少带 libx264 的 FFmpeg。请检查网络或手动安装后重试。"
+    case "BROWSER_REQUIRED":
+      return "无法安装浏览器。请检查网络和可用空间，或用 reinkit install web 引擎名 预装。"
     case "BUSY":
       return "已有浏览器正在启动，请稍候。"
     case "BROWSER_START_FAILED":

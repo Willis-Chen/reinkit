@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process"
 import { Writable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { EncodedFrame, TrackFormat } from "@reinkit/protocol"
+import { ffmpegExecutable } from "./ffmpeg.js"
 
 export type FrameRegion = { x: number; y: number; width: number; height: number }
 type VideoFormat = Extract<TrackFormat, { kind: "video" }>
@@ -12,9 +13,13 @@ type Options = {
 }
 
 let decoder: Promise<boolean> | undefined
+let decoderPath: string | undefined
 export function hasVideoDecoder() {
+  const path = ffmpegExecutable()
+  if (path !== decoderPath) decoder = undefined
+  decoderPath = path
   decoder ??= new Promise<boolean>((resolve) => {
-    execFile("ffmpeg", ["-version"], { timeout: 2000 }, (error) => resolve(!error))
+    execFile(path, ["-version"], { timeout: 2000 }, (error) => resolve(!error))
   })
   return decoder
 }
@@ -27,7 +32,7 @@ async function convert(
 ) {
   options.signal?.throwIfAborted()
   const proc = spawn(
-    options.ffmpeg ?? "ffmpeg",
+    options.ffmpeg ?? ffmpegExecutable(),
     ["-nostdin", "-loglevel", "error", "-xerror", ...args, "pipe:1"],
     { stdio: ["pipe", "pipe", "ignore"] },
   )

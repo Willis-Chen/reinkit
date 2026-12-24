@@ -11,6 +11,9 @@
       "path": "packages/agent"
     },
     {
+      "path": "apps/cli"
+    },
+    {
       "path": "apps/monitor/service"
     }
   ]

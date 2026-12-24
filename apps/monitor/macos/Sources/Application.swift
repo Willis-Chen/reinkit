@@ -22,6 +22,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       ?? "ReinKit Monitor"
     let menu = NSMenu()
     let appMenu = NSMenu()
+    if Bundle.main.url(forResource: "reinkit", withExtension: nil) != nil {
+      appMenu.addItem(
+        withTitle: "启用 reinkit 命令行工具…", action: #selector(installCLI), keyEquivalent: ""
+      ).target = self
+      appMenu.addItem(.separator())
+    }
     appMenu.addItem(
       withTitle: "退出 \(name)", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
@@ -58,6 +64,33 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #if SMOKE
       Task { await smoke(monitor) }
     #endif
+  }
+
+  @objc private func installCLI() {
+    guard let source = Bundle.main.url(forResource: "reinkit", withExtension: nil) else { return }
+    let fm = FileManager.default
+    let bin = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin")
+    let target = bin.appendingPathComponent("reinkit")
+    let alert = NSAlert()
+    alert.messageText = "启用 reinkit 命令行工具"
+    alert.informativeText = "将在 ~/.local/bin 创建指向本应用的链接。请先将应用移到应用程序目录。已有文件会保留。"
+    alert.addButton(withTitle: "创建链接")
+    alert.addButton(withTitle: "取消")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    let result = NSAlert()
+    do {
+      try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+      if (try? fm.destinationOfSymbolicLink(atPath: target.path)) != source.path {
+        try fm.createSymbolicLink(at: target, withDestinationURL: source)
+      }
+      result.messageText = "命令行工具已启用"
+      result.informativeText =
+        "运行 ~/.local/bin/reinkit doctor 检查环境。将 ~/.local/bin 加入 PATH 后可直接运行 reinkit。"
+    } catch {
+      result.messageText = "无法创建链接"
+      result.informativeText = error.localizedDescription
+    }
+    result.runModal()
   }
 
   func windowDidResignKey(_ notification: Notification) { monitor.cancelContacts() }

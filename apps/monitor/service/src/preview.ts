@@ -147,7 +147,7 @@ function message(error: unknown, fallback: string) {
     if (error.message === "TARGET_MISMATCH") return "设备身份不匹配，已停止连接。"
     if (error.message === "Non-root shell required") return "需要非 Root 的 Android Shell。"
     if (error.message === "Runtime needs bootstrap")
-      return "设备尚未就绪，请先运行 make runtime-start SERIAL=设备序列号。"
+      return "设备尚未就绪，请先运行 reinkit android start 设备序列号。"
   }
   return fallback
 }

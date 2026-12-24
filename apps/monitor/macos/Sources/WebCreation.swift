@@ -107,11 +107,12 @@ struct WebCreation: View {
         if let problem = draft.problem ?? fleet.webError {
           Text(problem).foregroundStyle(.orange)
         } else {
-          Text("同一系统账号可观看未遮罩画面。\n退出 Monitor 会关闭本窗口创建的浏览器。").foregroundStyle(.secondary)
+          Text("首次使用会按需下载引擎和 FFmpeg。同一账号可观看未遮罩画面。\n退出 Monitor 会关闭本窗口创建的浏览器。").foregroundStyle(
+            .secondary)
         }
         Spacer(minLength: 0)
         if fleet.creatingWeb { ProgressView().controlSize(.small) }
-        Button(fleet.creatingWeb ? "正在创建…" : "创建并投屏") {
+        Button(fleet.creatingWeb ? "准备中…" : "创建并投屏") {
           fleet.createWeb(draft)
         }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
           .disabled(draft.command == nil || !fleet.running).accessibilityIdentifier("web.create")

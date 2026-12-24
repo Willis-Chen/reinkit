@@ -4,6 +4,8 @@
 GRADLE := ./android/gradlew -p android --console=plain
 ANDROID_LINT := checkArchitecture ktlintCheck lintDebug
 ANDROID_TEST := :core:test testDebugUnitTest
+ANDROID_TOOLS = $(ANDROID_HOME)/build-tools/36.0.0
+VERIFY_APKS = node tools/verify-apk-signatures.mjs
 
 .PHONY: help init fmt lint test build check ci clean architecture test-interop \
         fmt-ts lint-ts test-ts build-ts check-ts \
@@ -11,6 +13,7 @@ ANDROID_TEST := :core:test testDebugUnitTest
         fmt-android lint-android test-android build-android check-android
 
 help:
+	@echo 'make pack-npm | check-npm  Build the local npm archive or verify an isolated install'
 	@echo 'make verify-mcp TARGET=...           MCP on a dedicated emulator or ios:<UDID>'
 	@echo 'make check-web            Offline Web contracts, build and architecture'
 	@echo 'make install-web          Install Playwright Chromium headless shell'
@@ -54,7 +57,7 @@ fmt: fmt-ts fmt-android
 lint: lint-ts lint-android
 test: test-ts test-android test-interop test-harmony test-ios test-web
 build: build-ts build-android build-harmony build-web
-check: check-ts check-android test-interop check-harmony test-ios check-web
+check: check-ts check-android test-interop check-harmony test-ios check-web check-npm
 ifeq ($(shell uname -s),Darwin)
 check: build-macos build-ios check-ios-device
 build: build-ios
@@ -80,6 +83,12 @@ build-ts:
 	npm run build
 check-ts:
 	npm run check
+
+.PHONY: pack-npm check-npm
+pack-npm: build-ts build-android
+	node tools/pack-npm.mjs
+check-npm: pack-npm
+	node --test tools/npm-install.test.mjs
 
 build-macos: build-ts
 	node apps/monitor/macos/build.mjs
@@ -115,12 +124,15 @@ test-android:
 	$(GRADLE) $(ANDROID_TEST)
 build-android:
 	$(GRADLE) assembleDebug
+	$(VERIFY_APKS) debug "$(ANDROID_TOOLS)/apksigner"
 check-android:
 	$(GRADLE) $(ANDROID_LINT) $(ANDROID_TEST) assembleDebug
+	$(VERIFY_APKS) debug "$(ANDROID_TOOLS)/apksigner"
 
 clean:
 	npm run clean
 	rm -rf apps/monitor/macos/build ios/build
+	rm -f dist/reinkit-*.tgz
 	$(GRADLE) clean
 
 .PHONY: runtime-start runtime-restart runtime-status runtime-stop runtime-verify runtime-recover runtime-companion avd
@@ -238,3 +250,16 @@ verify-web-monitor: build-web
 .PHONY: demo-web-wall
 demo-web-wall: build-macos
 	node web/demo.mjs $(if $(strip $(VIEWPORT)),--viewport "$$VIEWPORT")
+
+.PHONY: release-android
+release-android:
+	@test -n "$(REINKIT_PACK_DIR)" && test -n "$(REINKIT_VERSION)" && test -n "$(REINKIT_ANDROID_CODE)"
+	$(GRADLE) :shell:assembleRelease :companion:assembleRelease -PreinkitVersion="$(REINKIT_VERSION)" -PreinkitCode="$(REINKIT_ANDROID_CODE)"
+	@set -e; tools="$(ANDROID_TOOLS)"; for module in shell companion; do \
+	  file="$(REINKIT_PACK_DIR)/$$module"; \
+	  "$$tools/zipalign" -f -p 4 "android/$$module/build/outputs/apk/release/$$module-release-unsigned.apk" "$$file-aligned.apk"; \
+	  "$$tools/apksigner" sign --ks "$$REINKIT_KEYSTORE" --ks-key-alias "$$REINKIT_KEY_ALIAS" \
+	    --ks-pass env:REINKIT_STORE_PASSWORD --key-pass env:REINKIT_KEY_PASSWORD \
+	    --out "$$file.apk" "$$file-aligned.apk"; \
+	done
+	$(VERIFY_APKS) release "$(ANDROID_TOOLS)/apksigner"

@@ -7,6 +7,7 @@ const areas = [
   "logs",
   "files",
   "cache",
+  "cache/ffmpeg",
   "cache/harmony",
   "cache/ios",
   "run",

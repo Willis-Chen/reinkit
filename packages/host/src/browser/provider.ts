@@ -1,8 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises"
 import { browserActionSchemas, parseBrowserAction, type SessionOptions } from "@reinkit/protocol"
 import type { BrowserContext, Page } from "playwright-core"
+import { installWebEncoder } from "../ffmpeg.js"
 import type { Device, Target, TargetManager } from "../index.js"
 import { TargetError } from "../target-error.js"
+import { installEngine } from "./install.js"
 import { policy, readable, restrict, site, unavailable } from "./policy.js"
 import { BrowserSession, permissions } from "./session.js"
 
@@ -13,6 +15,8 @@ export type BrowserSource = { monitor?: "watch" | "takeover" } & (
       url: string
       origins?: readonly string[]
       headed?: boolean
+      /** Operator opt-in. No download on discovery, borrowed pages or ordinary SDK sessions. */
+      installMissing?: boolean
       /** CSS viewport at context creation, e.g. {width: 1920, height: 1080} or "1920x1080". */
       viewport?: Viewport | string
       engine?: "chromium" | "webkit" | "firefox"
@@ -41,9 +45,21 @@ async function connect(source: BrowserSource, viewport: Viewport | undefined) {
     if (!allows(source.url)) throw new Error("ORIGIN_DENIED")
     const engine = source.engine ?? "chromium"
     const launcher = (await import("playwright-core"))[engine]
-    const browser = await launcher.launch({
-      headless: !source.headed,
-      ...(engine === "chromium" ? { chromiumSandbox: true } : {}),
+    if (source.installMissing && source.monitor) await installWebEncoder()
+    const launch = () =>
+      launcher.launch({
+        headless: !source.headed,
+        ...(engine === "chromium" ? { chromiumSandbox: true } : {}),
+      })
+    const browser = await launch().catch(async (err: unknown) => {
+      if (
+        !source.installMissing ||
+        !(err instanceof Error) ||
+        !err.message.includes("Executable doesn't exist")
+      )
+        throw err
+      await installEngine(engine, engine === "chromium" && !source.headed)
+      return launch()
     })
     try {
       const context = await browser.newContext({

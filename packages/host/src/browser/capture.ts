@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { Page } from "playwright-core"
+import { ffmpegExecutable } from "../ffmpeg.js"
 
 export type Picture = { width: number; height: number; data: Buffer }
 type Raw = { data: Buffer; viewportWidth: number; viewportHeight: number }
@@ -9,7 +10,7 @@ type Raw = { data: Buffer; viewportWidth: number; viewportHeight: number }
 // inside the local encoder pipeline. Only independently decodable AVC leaves it.
 function encoder(output: (data: Buffer) => void, failed: () => void) {
   const proc = spawn(
-    "ffmpeg",
+    ffmpegExecutable(),
     [
       "-nostdin",
       "-loglevel",

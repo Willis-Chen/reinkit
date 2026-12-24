@@ -30,6 +30,7 @@ async function start() {
   const targets = new BrowserProvider({
     web: {
       monitor,
+      installMissing: true,
       viewport: values.viewport,
       url: url.href,
       origins,
@@ -98,6 +99,10 @@ async function start() {
 try {
   await start()
 } catch (error) {
+  if (["FFMPEG_REQUIRED", "BROWSER_REQUIRED"].includes(error.message))
+    process.stderr.write(
+      "Web dependencies missing. Run reinkit install web [engine] or check offline mode.\n",
+    )
   if (error.message === "INVALID_VIEWPORT")
     process.stderr.write(
       "Invalid --viewport. Use WIDTHxHEIGHT with both dimensions between 2 and 8192.\n",

@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { delimiter, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import type { EncodedFrame } from "@reinkit/protocol"
+import { downloadVerified } from "../download.js"
 import { channel, parseHdcSource } from "../hdc/channel.js"
 import type { HdcLink } from "../hdc/transport.js"
 import { reinkitDirectory } from "../storage.js"
@@ -64,12 +65,42 @@ export async function harmonyDriverStatus() {
     }),
   )
 }
-export async function importHarmonyDriver(path: string) {
-  const { driver, bytes } = await verify(path)
+async function cacheDriver(driver: Driver, bytes: Buffer) {
   await mkdir(join(root(true), driver.sha256), { recursive: true, mode: 0o700 })
   await publish(pathFor(driver), bytes)
   return driver
 }
+export async function importHarmonyDriver(path: string) {
+  const { driver, bytes } = await verify(path)
+  return cacheDriver(driver, bytes)
+}
+
+// Release tags on GitCode do not match the enclosed JAR's version.
+export const defaultHarmonyDriverVersion = "1.0.20-beta" satisfies Driver["version"]
+
+/** Explicit host-side setup only. Never triggered by discovery or a device session. */
+export async function installHarmonyDriver(version: string = defaultHarmonyDriverVersion) {
+  const driver = harmonyDrivers.find((d) => d.version === version)
+  if (!driver) throw new Error("DRIVER_UNSUPPORTED")
+  try {
+    if ((await verify(pathFor(driver))).driver === driver) return driver
+  } catch (error) {
+    if (
+      (error as NodeJS.ErrnoException).code !== "ENOENT" &&
+      !(error instanceof Error && error.message === "DRIVER_UNTRUSTED")
+    )
+      throw error
+  }
+  if (process.env.REINKIT_OFFLINE === "1") throw new Error("DRIVER_OFFLINE")
+  const url = `https://gitcode.com/OpenHarmonyToolkitsPlaza/HOScrcpy/releases/download/${driver.release}/hosScrcpy-${driver.version}.jar`
+  const bytes = await downloadVerified(url, driver.bytes, driver.sha256).catch((cause: unknown) => {
+    if (cause instanceof Error && ["SIZE_MISMATCH", "CHECKSUM_MISMATCH"].includes(cause.message))
+      throw new Error("DRIVER_UNTRUSTED", { cause })
+    throw new Error("DRIVER_DOWNLOAD_FAILED", { cause })
+  })
+  return cacheDriver(driver, bytes)
+}
+
 type Target = Pick<HdcLink, "source" | "key">
 const configPath = (target: Target) =>
   join(root(), `${digest(`${target.source}/${target.key}`)}.json`)

@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": "./src/main.mjs",
   "files": [
     "src",
     "native/Display.m",

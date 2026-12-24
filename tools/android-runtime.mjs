@@ -5,6 +5,7 @@ import {
   installAndroidCompanion,
   RuntimeClient,
   startAndroidShell,
+  stopAndroidShell,
 } from "@reinkit/host"
 
 const [, , command, target] = process.argv
@@ -43,13 +44,7 @@ async function state() {
   )
   return { pid, name, token }
 }
-async function stop() {
-  if (!(await runtimePid())) return
-  const { pid } = await state()
-  await shell(`test "$(pidof reinkit.shell)" = "${pid}" && kill -TERM ${pid}`)
-  await until(runtimePid, (p) => !p, "Shell exit")
-  await shell(`if [ "$(head -1 ${home}/state 2>/dev/null)" = "${pid}" ]; then rm ${home}/state; fi`)
-}
+const stop = () => stopAndroidShell(transport)
 async function spawn(recover = false) {
   await startAndroidShell(transport, { recover })
 }

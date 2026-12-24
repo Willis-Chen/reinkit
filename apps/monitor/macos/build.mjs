@@ -2,6 +2,10 @@ import { execFileSync } from "node:child_process"
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
+const distribution = process.argv.includes("--distribution")
+const version = JSON.parse(
+  readFileSync(new URL("../../cli/package.json", import.meta.url), "utf8"),
+).version
 const smoke = process.argv.includes("--smoke")
 const root = import.meta.dirname
 const service = resolve(root, "../service")
@@ -35,6 +39,8 @@ cpSync(join(build, "Monitor"), join(bin, "Monitor"))
 cpSync(process.execPath, join(bin, "node"))
 const plist = join(contents, "Info.plist")
 cpSync(join(root, "Info.plist"), plist)
+run("plutil", "-replace", "CFBundleShortVersionString", "-string", version, plist)
+run("plutil", "-replace", "CFBundleVersion", "-string", version, plist)
 if (smoke) {
   cpSync(resolve(root, "../../../tools/monitor-memory.mjs"), join(resources, "monitor-memory.mjs"))
   run("plutil", "-replace", "CFBundleIdentifier", "-string", "dev.reinkit.monitor.smoke", plist)
@@ -46,40 +52,55 @@ cpSync(join(service, "dist"), join(resources, "service"), {
 })
 writeFileSync(join(resources, "service/package.json"), JSON.stringify({ type: "module" }))
 
-// Bundle the SDK's locked runtime dependency tree; no workspace symlinks or SDK sources.
-const installed = new Set()
-function bundle(name) {
-  if (installed.has(name)) return
-  installed.add(name)
-  const source = resolve(root, "../../../node_modules", name)
-  const target = join(resources, "node_modules", name)
-  const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8"))
-  if (name.startsWith("@reinkit/")) {
-    cpSync(join(source, "dist"), join(target, "dist"), {
-      recursive: true,
-      filter: (file) => !/\.(ts|tsbuildinfo)$/.test(file),
-    })
-    cpSync(join(source, "package.json"), join(target, "package.json"))
-  } else {
-    cpSync(source, target, { recursive: true })
+if (distribution) {
+  // Reuse the exact offline package, including both APKs and the public CLI.
+  // Node resolves the service's SDK from this same node_modules tree.
+  run(
+    "tar",
+    "-xzf",
+    join(process.env.REINKIT_PACK_DIR, `reinkit-${version}.tgz`),
+    "-C",
+    resources,
+    "--strip-components",
+    "1",
+  )
+  cpSync(join(root, "reinkit"), join(resources, "reinkit"))
+} else {
+  // Bundle the SDK's locked runtime dependency tree; no workspace symlinks or SDK sources.
+  const installed = new Set()
+  function bundle(name) {
+    if (installed.has(name)) return
+    installed.add(name)
+    const source = resolve(root, "../../../node_modules", name)
+    const target = join(resources, "node_modules", name)
+    const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8"))
+    if (name.startsWith("@reinkit/")) {
+      cpSync(join(source, "dist"), join(target, "dist"), {
+        recursive: true,
+        filter: (file) => !/\.(ts|tsbuildinfo)$/.test(file),
+      })
+      cpSync(join(source, "package.json"), join(target, "package.json"))
+    } else {
+      cpSync(source, target, { recursive: true })
+    }
+    for (const dep of Object.keys(manifest.dependencies ?? {})) bundle(dep)
   }
-  for (const dep of Object.keys(manifest.dependencies ?? {})) bundle(dep)
+  for (const name of Object.keys(
+    JSON.parse(readFileSync(join(service, "package.json"), "utf8")).dependencies,
+  ))
+    bundle(name)
+
+  bundle("@reinkit/agent")
+  // The SDK loads the optional driver when the operator creates a Web target.
+  bundle("playwright-core")
+
+  // Ship the simulator entrypoint and build inputs, never DerivedData or user settings.
+  const ios = resolve(root, "../../../ios")
+  const runtime = JSON.parse(readFileSync(join(ios, "package.json"), "utf8"))
+  for (const file of ["package.json", ...runtime.files])
+    cpSync(join(ios, file), join(resources, "ios", file), { recursive: true })
+  for (const dep of Object.keys(runtime.dependencies)) bundle(dep)
 }
-for (const name of Object.keys(
-  JSON.parse(readFileSync(join(service, "package.json"), "utf8")).dependencies,
-))
-  bundle(name)
-
-bundle("@reinkit/agent")
-// The SDK loads the optional driver when the operator creates a Web target.
-bundle("playwright-core")
-
-// Ship the simulator entrypoint and build inputs, never DerivedData or user settings.
-const ios = resolve(root, "../../../ios")
-const runtime = JSON.parse(readFileSync(join(ios, "package.json"), "utf8"))
-for (const file of ["package.json", ...runtime.files])
-  cpSync(join(ios, file), join(resources, "ios", file), { recursive: true })
-for (const dep of Object.keys(runtime.dependencies)) bundle(dep)
 
 const icons = join(build, "ReinKit.iconset")
 mkdirSync(icons, { recursive: true })

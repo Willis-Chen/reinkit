@@ -7,14 +7,16 @@ import ts from "typescript"
 const rootDir = resolve(import.meta.dirname, "..")
 const packages = join(rootDir, "packages")
 const monitor = "apps/monitor/service"
+const cli = "apps/cli"
 const workspace = (name) =>
-  name === monitor || name === "ios" ? join(rootDir, name) : join(packages, name)
+  name === monitor || name === cli || name === "ios" ? join(rootDir, name) : join(packages, name)
 const allowed = {
   protocol: ["zod"],
   host: ["@reinkit/protocol"],
   agent: ["@reinkit/host"],
   ios: ["@reinkit/protocol", "ws"],
   [monitor]: ["@reinkit/host"],
+  [cli]: ["@reinkit/agent", "@reinkit/host", "@reinkit/ios"],
 }
 
 function checkImports(name, file, source) {
@@ -40,7 +42,11 @@ function checkImports(name, file, source) {
       /^(?:appium|@appium)(?:[-/]|$)/.test(specifier) ||
       (name === monitor && !["node:readline", "node:timers/promises"].includes(specifier))
     ) {
-      assert.ok(allowed[name].includes(specifier), `${file} cannot import ${specifier}`)
+      assert.ok(
+        allowed[name].includes(specifier) ||
+          (name === cli && specifier === "@reinkit/agent/server"),
+        `${file} cannot import ${specifier}`,
+      )
     }
   }
 }
@@ -50,11 +56,11 @@ test("workspace boundaries are declared and enforced", () => {
   assert.deepEqual(
     dirs.map((entry) => entry.name).sort(),
     Object.keys(allowed)
-      .filter((name) => name !== monitor && name !== "ios")
+      .filter((name) => name !== monitor && name !== cli && name !== "ios")
       .sort(),
   )
   const rootManifest = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"))
-  assert.deepEqual(rootManifest.workspaces, ["packages/*", monitor, "ios"])
+  assert.deepEqual(rootManifest.workspaces, ["packages/*", cli, monitor, "ios"])
   for (const name of Object.keys(allowed)) {
     const dir = workspace(name)
     const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
@@ -111,6 +117,8 @@ test("reject reverse dependencies, private imports and platform code in protocol
     ["protocol", 'import "node:net"'],
     ["agent", 'import("playwright-core")'],
     ["host", 'import "playwright-core"'],
+    [cli, 'import "@reinkit/agent/dist/server.js"'],
+    [cli, 'import "@reinkit/protocol"'],
     [monitor, 'import "playwright"'],
     [monitor, 'import "node:child_process"'],
     [monitor, 'import "@reinkit/protocol"'],

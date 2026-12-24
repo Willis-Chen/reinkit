@@ -90,6 +90,7 @@ flowchart TB
 | 非 Root 设备怎样支持声音 | 播放音和麦克风由 APK 分开采集。支持设备播放，跨应用麦克风注入报告不支持 | [05 音频与媒体](05-audio.md) |
 | 距离可运行、可验证的 Harness 还缺多少 | 目标隔离、幂等、恢复、证据、清理、健康度，分别验证 | [06 缺口与验收](06-harness.md) |
 | 推流对外交付什么 | TS 宿主订阅编码帧，本机 App 用 FD，浏览器后续由 Host 提供 WebRTC | [07 实时媒体](07-media.md) |
+| 如何安装和发布 ReinKit | 全局 CLI、桌面应用、项目 SDK 和分发验证 | [20 安装与发布](20-distribution.md) |
 | 桌面应用如何分层、怎样在 Mac 上验证 | Monitor 按产品组织目录，TS 调用 SDK，原生端负责画面、触控和声音 | [16 桌面客户端](16-monitor.md) |
 | 设备墙的性能如何复测 | 动态送显、交互时延、混合负载和资源趋势 | [设备墙性能实测](17-performance.md) |
 | iOS 模拟器如何与 Android 同屏 | 自研 XCTest Runner 读树并执行手势，VideoToolbox 编码视频，Monitor 按平台区分权限 | [17 iOS 模拟器](17-ios.md) |

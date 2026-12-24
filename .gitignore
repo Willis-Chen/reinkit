@@ -12,6 +12,9 @@ local.properties
 *.iml
 *.jks
 *.keystore
+*.p12
+*.pfx
+!/android/signing/reinkit-debug.keystore
 .env
 .env.*
 !.env.example

@@ -17,6 +17,15 @@ android {
         buildConfig = true
     }
 
+    // A public test fixture shared by both debug APKs. Release signing stays external.
+    signingConfigs.getByName("debug") {
+        storeFile = rootProject.file("signing/reinkit-debug.keystore")
+        storeType = "PKCS12"
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+    }
+
     defaultConfig {
         minSdk =
             libs.versions.minSdk
@@ -26,8 +35,8 @@ android {
             libs.versions.targetSdk
                 .get()
                 .toInt()
-        versionCode = 2
-        versionName = "0.1.0-dev"
+        versionCode = providers.gradleProperty("reinkitCode").orNull?.toInt() ?: 2
+        versionName = providers.gradleProperty("reinkitVersion").getOrElse("0.1.0-dev")
     }
 
     sourceSets["main"].res.directories.add("../app-res")

@@ -76,9 +76,10 @@ export {
   mobileDevice,
 } from "./agent-targets.js"
 export { type AdbDevice, AdbTransport, type EmulatorMicrophone } from "./android-adb.js"
-export { installAndroidCompanion, startAndroidShell } from "./android-runtime.js"
+export { installAndroidCompanion, startAndroidShell, stopAndroidShell } from "./android-runtime.js"
 export * from "./application.js"
 export { audioOffsetUs, mixAudio, recordAudio } from "./audio.js"
+export { installWebDependencies, webDependencies } from "./browser/install.js"
 export {
   type BrowserCommand,
   type BrowserFrame,
@@ -93,9 +94,11 @@ export * from "./device.js"
 export * from "./diagnostics.js"
 export * from "./files.js"
 export {
+  defaultHarmonyDriverVersion,
   harmonyDriverStatus,
   harmonyDrivers,
   importHarmonyDriver,
+  installHarmonyDriver,
   prepareHarmonyDriver,
 } from "./harmony/drivers.js"
 export type { Capture as HarmonyCapture, HarmonyStream } from "./harmony/media.js"

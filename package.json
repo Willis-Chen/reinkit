@@ -4,6 +4,7 @@
   "type": "module",
   "workspaces": [
     "packages/*",
+    "apps/cli",
     "apps/monitor/service",
     "ios"
   ],
@@ -13,12 +14,14 @@
   },
   "scripts": {
     "build": "tsc -b",
+    "pack:local": "make pack-npm",
     "fmt": "biome check --write .",
     "lint": "biome check --error-on-warnings . && npm run architecture && tsc -b && tsc --noEmit --strict --target es2022 --module nodenext docs/contracts.ts",
     "architecture": "node --test tools/architecture.test.mjs",
     "test": "npm run build && node --test packages/*/test/*.test.mjs apps/monitor/service/test/*.test.mjs",
     "check": "npm run lint && npm test",
-    "clean": "tsc -b --clean"
+    "clean": "tsc -b --clean",
+    "release": "node tools/release.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.3.11",

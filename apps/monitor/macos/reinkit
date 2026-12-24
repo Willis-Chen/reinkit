@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+unset NODE_OPTIONS NODE_PATH
+entry="$0"
+if [ -L "$entry" ]; then entry=$(/usr/bin/readlink "$entry"); fi
+dir=$(cd "$(/usr/bin/dirname "$entry")" && pwd -P)
+exec "$dir/../MacOS/node" "$dir/dist/cli.js" "$@"

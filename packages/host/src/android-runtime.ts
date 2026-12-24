@@ -75,6 +75,29 @@ done`)
   throw new Error("SHELL_START_FAILED")
 }
 
+/** Stop only the instance identified by both the live process and its state file. */
+export async function stopAndroidShell(adb: AdbTransport) {
+  const state = `${home}/state`
+  const [pid] = verify(await adb.shell(`${identity}; pidof reinkit.shell || true`))
+  if (!pid) return
+  if (!/^[1-9]\d*$/.test(pid)) throw new Error("INVALID_RUNTIME_PID")
+  const [saved, name, token] = (await adb.shell(`cat ${state}`)).split(/\r?\n/)
+  if (saved !== pid || !name || !/^dev\.reinkit\.[a-f0-9-]+$/.test(name) || !token)
+    throw new Error("STALE_RUNTIME_STATE")
+  const result = await adb.shell(
+    `test "$(id -u)" = 2000 && test "$(pidof reinkit.shell)" = "${pid}" && test "$(head -1 ${state})" = "${pid}" && test "$(sed -n 2p ${state})" = '${name}' && kill -TERM ${pid} && echo stopped || true`,
+  )
+  if (result !== "stopped") throw new Error("RUNTIME_STOP_FAILED")
+  for (let i = 0; i < 50; i++) {
+    if (!(await adb.shell("pidof reinkit.shell || true"))) {
+      await adb.shell(`if [ "$(head -1 ${state})" = "${pid}" ]; then rm ${state}; fi`)
+      return
+    }
+    await sleep(200)
+  }
+  throw new Error("RUNTIME_STOP_TIMEOUT")
+}
+
 // Separate, opt-in installation. Never replace an existing app automatically.
 // Stream into PackageInstaller so a cancelled upload leaves no APK in /data/local/tmp.
 export async function installAndroidCompanion(

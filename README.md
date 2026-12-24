@@ -8,11 +8,37 @@ ReinKit 专注于设备交互。任务规划、用例组织和业务结果判定
 
 支持已授权 ADB 的 Android 8.0（API 26）及以上实验室设备。[HarmonyOS 接入](docs/18-harmony.md)支持本地和远程 HDC Server、Connect 网络设备。基础观察和输入使用系统 UITest，已安装兼容官方扩展且转发可达的设备可以直接投屏。iOS 模拟器支持 UI 树、投屏和手势控制。iOS 设备回归仅使用 ReinKit 专用模拟器，另保留 [USB iPhone 接入入口](docs/17-ios.md#usb-iphone-初始化)。
 
-[桌面 Web](docs/19-web.md) 支持托管 Chromium、Firefox、WebKit，以及借用已有 Playwright Page 或 BrowserContext。通过 SDK 或独立 stdio MCP 操作，无须连接手机。在 Mac 装好对应的 Playwright 引擎和带 libx264 的 FFmpeg 后，打开 [Monitor 的「添加设备 → Web」](docs/19-web.md#在-monitor-中观看和接管)，填写网址、选择引擎和视口，点击「创建并投屏」。运行 `make demo-web-wall` 可用两个本地标签页试用，还可在同一面板新建浏览器。
+[桌面 Web](docs/19-web.md) 支持托管 Chromium、Firefox、WebKit，以及借用已有 Playwright Page 或 BrowserContext。通过 SDK 或独立 stdio MCP 操作，无须连接手机。在 Mac 上打开 [Monitor 的「添加设备 → Web」](docs/19-web.md#在-monitor-中观看和接管)，填写网址、选择引擎和视口，点击「创建并投屏」。首次使用按需准备对应的 Playwright 引擎和带 libx264 的 FFmpeg。运行 `make demo-web-wall` 可用两个本地标签页试用，还可在同一面板新建浏览器。
 
 ReinKit 通过 `DeviceSession` 让 Agent 观察界面、操作设备和查询执行结果。PC Host 使用 TypeScript 和 Node.js 管理设备与连接。Android 侧由 Shell Runtime 和配套 APK 协作，Host 通过一个控制连接和按需打开的独立音视频轨操作设备。
 
 ## 快速开始
+
+### 安装 Monitor 和命令行
+
+Mac 上在完成下方开发环境配置后运行 `npm run release`，本地构建并验证同一版本的 DMG、ZIP、npm 包与校验清单。默认不上传。Apple Silicon 的产物位于 `dist/v0.1.0-arm64-dry-run/`。双击 DMG，将 Monitor 拖入应用程序即可。应用自带 Node 和 CLI，可在应用菜单中启用 `~/.local/bin/reinkit`。当前默认使用临时签名，详见[安装、首次信任和发布](docs/20-distribution.md)。
+
+已有完整产物时，在产物目录执行以下命令可同时安装 CLI 和 Monitor。
+
+```sh
+REINKIT_MONITOR_ARCHIVE="$PWD/ReinKit-Monitor-0.1.0-arm64.zip" npm install -g --offline ./reinkit-0.1.0.tgz
+reinkit doctor
+reinkit monitor
+```
+
+### 使用本地 npm 安装包
+
+已有 `reinkit-0.1.0.tgz` 时，使用 Node.js 22+ 和 npm 10+ 在目标项目目录离线安装。包内包含 ESM SDK、类型、命令行、MCP、两份 Android Debug APK 和 iOS 模拟器构建资源。
+
+```sh
+npm install --offline ./reinkit-0.1.0.tgz
+npx --offline reinkit doctor
+npx --offline reinkit --help
+```
+
+从源码制作仅含 SDK、CLI 和运行资源的开发包需要下述 Android 构建环境。执行 `make init` 后运行 `make pack-npm` 或 `npm run pack:local`，产物位于 `dist/reinkit-0.1.0.tgz`。运行 `make check-npm` 可在空缓存下验证独立安装。详见 [SDK、CLI 和平台要求](apps/cli/README.md)。
+
+### 从源码开发
 
 只开发 Host 时，用 Node.js 22+（推荐 24）和 npm 10+ 即可。首次在仓库根目录运行以下命令。
 
@@ -24,6 +50,8 @@ make check-ts
 使用已启动的 HDC Server 时，运行 `make harmony-list` 枚举本机设备，或运行 `make harmony-list SOURCE=hdc://192.0.2.10:39001` 枚举远程设备。复制输出中的完整目标执行 `make verify-harmony TARGET=...` 进行只读验证。Connect 使用 `hdcd://192.0.2.20:39002` 作为目标，需要本机 HDC Server。
 
 开发 Android 还需要完整 JDK 17（含 jlink）、Android SDK Platform 37.0、Build Tools 36.0.0 和 Platform Tools。使用随库 Gradle Wrapper，无需全局 Gradle。编译和目标 SDK 为 37，最低运行版本为 API 26。各模块共享[版本目录](android/gradle/libs.versions.toml)。将 JAVA_HOME 与 ANDROID_HOME 指向安装目录，或复制 [local.mk.example](local.mk.example) 为本地的 local.mk 并填写路径。Android Studio 打开 `android/`，单独选择 JDK 17 和 SDK 目录。
+
+Shell 和 Companion 的 Debug APK 共用仓库内的 [ReinKit 专用调试密钥](android/signing/README.md)。从个人签名切换时，旧 Companion 可能无法覆盖更新。请先确认需要保留的数据，再在专用测试设备上手动卸载旧 Companion、安装新版本并重新部署 Shell。正式发布使用独立密钥。
 
 ```sh
 make check-android
