@@ -88,7 +88,7 @@ check-ts:
 pack-npm: build-ts build-android
 	node tools/pack-npm.mjs
 check-npm: pack-npm
-	node --test tools/npm-install.test.mjs
+	node --test tools/npm-install.test.mjs tools/release-ci.test.mjs
 
 build-macos: build-ts
 	node apps/monitor/macos/build.mjs

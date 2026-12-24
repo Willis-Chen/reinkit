@@ -37,6 +37,18 @@ reinkit monitor
 
 ## 发布者操作
 
+### 从 GitHub 发版
+
+打开 [Releases → Draft a new release](https://github.com/Willis-Chen/reinkit/releases/new)，新建稳定版本标签（例如 `v0.1.2`），Target 选择 `main`，写好说明并点击 **Publish release**。也可以在本地给当前已推送的 main 提交打同样的标签并单独推送。任选一种即可。**创建标签会触发公开发布**，不要用正式版本号测试预发布。
+
+[Release 工作流](../.github/workflows/release.yml)只接受当前 main 上的 `vX.Y.Z` 稳定标签，版本必须高于公共 npm 的 latest。CI 只在构建副本中设置版本号，仓库里的开发版本不变。macOS arm64 构建运行 `make check`，生成 DMG、ZIP、TGZ 和校验清单，使用 ReinKit 调试 APK 和临时签名的 Monitor。若已从网页创建 Release，工作流保留现有说明并补齐附件。若只推送了标签，工作流会自行创建 Release。发布期间请保持 main 和标签指向同一提交。
+
+- **演练** 在 [Actions → Release](https://github.com/Willis-Chen/reinkit/actions/workflows/release.yml) 选择 Run workflow，填写预览标签。只生成临时构建产物，不创建标签、GitHub Release 或 npm 版本。
+- **一次性授权** 在 GitHub 的 `npm` 环境只允许 `v*.*.*` 标签部署。在 [npm Trusted Publisher](https://docs.npmjs.com/trusted-publishers/) 配置 GitHub Actions，填写 `Willis-Chen`、`reinkit`、`release.yml`、环境 `npm`，允许直接 `npm publish`。首次成功发布要在绑定后两天内完成。只有发布 npm 的任务能请求 OIDC 凭据，无需保存 npm Token。请限制可写仓库和创建发布标签的人员。
+- **重试** 如果构建失败，先检查 Actions 日志。若 GitHub 附件已上传，选择原运行的 **Re-run failed jobs**，沿用原始包和校验值。npm 已接受但仍为 Validating 时，等待审核，必要时只重跑 verify。不要移动旧标签、覆盖附件或重复发布同版本。需要修复代码时使用新标签。
+
+### 本地构建与发布
+
 在目标架构的 Mac 上准备 README 中的构建环境。首次运行 `make init`。使用独立 Node 发行版，避免把依赖本机 Homebrew 动态库的 Node 放进应用。版本取自 `apps/cli/package.json`。每个版本脚本生成当前 Mac 的单一架构产物。
 
 | 命令 | 行为 |

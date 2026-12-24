@@ -18,7 +18,9 @@ ReinKit 通过 `DeviceSession` 让 Agent 观察界面、操作设备和查询执
 
 Mac 上在完成下方开发环境配置后运行 `npm run build:release`，本地构建并验证同一版本的 DMG、ZIP、npm 包与校验清单。该命令不上传。Apple Silicon 的产物位于 `dist/v0.1.0-arm64-dry-run/`。双击 DMG，将 Monitor 拖入应用程序即可。应用自带 Node 和 CLI，可在应用菜单中启用 `~/.local/bin/reinkit`。当前默认使用临时签名，详见[安装、首次信任和发布](docs/20-distribution.md)。
 
-**发布命令会上传文件。** `npm run release` 会创建 GitHub Release，`npm run release -- --npm` 还会公开发布 npm 包。
+安装命令行可直接执行 `npm install -g reinkit`，再运行 `reinkit doctor`。安装 Monitor 可运行 `reinkit install monitor`。
+
+**发布者** 在 GitHub 上从 `main` 创建新的 `v主版本.次版本.补丁版本` 标签，Actions 会构建并发布 GitHub Release 和 npm 包。[发布说明](docs/20-distribution.md#从-github-发版)包含演练和失败重试方法。不要对同一版本再执行本地上传命令。
 
 npm 包不含 Monitor。执行 `reinkit install monitor` 可匿名下载当前版本的公开附件。仓库私有时，有读取权限的用户可从 GitHub Release 单独下载 DMG 或 ZIP。已有完整构建产物时，可在产物目录离线安装 CLI 和 Monitor。
 

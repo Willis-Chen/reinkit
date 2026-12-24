@@ -17,12 +17,16 @@ process.chdir(root)
 const args = process.argv.slice(2)
 const mode = args[0] ?? "--github"
 assert(
-  args.length <= 1 && ["--dry-run", "--github", "--npm", "--private", "--publish"].includes(mode),
-  "Usage: npm run build:release | npm run release [-- --npm]",
+  args.length <= 1 &&
+    ["--dry-run", "--build-public", "--github", "--npm", "--private", "--publish"].includes(mode),
+  "Usage: npm run build:release | npm run release [-- --npm | --build-public]",
 )
 assert.equal(process.platform, "darwin", "Release builds require a Mac")
 const publish = mode === "--npm" || mode === "--publish"
-const upload = mode !== "--dry-run"
+// CI builds without credentials. Separate jobs upload these exact files.
+const buildPublic = mode === "--build-public"
+const upload = mode !== "--dry-run" && !buildPublic
+const publishable = publish || buildPublic
 const useDeveloperId = !!(process.env.REINKIT_MAC_IDENTITY || process.env.REINKIT_NOTARY_PROFILE)
 const signingKeys = [
   "REINKIT_KEYSTORE",
@@ -135,7 +139,7 @@ const notarized = production && useDeveloperId
 const releaseApks = production && externalSigning
 // The archive address stays stable when a private release becomes public.
 // Only enable automatic installation for an already public release.
-const publicMonitor = visibility === "PUBLIC"
+const publicMonitor = buildPublic || visibility === "PUBLIC"
 console.log(`ReinKit ${tag} · ${mode} · ${process.arch}`)
 if (upload) console.log(`GitHub: ${repo} (${visibility}) · public npm: ${publish}`)
 console.log(`Monitor: ${repo}/${tag} · global auto-install: ${publicMonitor}`)
@@ -195,7 +199,7 @@ try {
     ...pack,
     "--monitor",
     ...(publicMonitor ? ["--auto-monitor"] : []),
-    ...(publish ? ["--publishable"] : []),
+    ...(publishable ? ["--publishable"] : []),
   )
   renameSync(join(stage, packageName), join(assets, packageName))
   run(
@@ -204,7 +208,7 @@ try {
     assets,
     repo,
     publicMonitor ? "auto" : "manual",
-    publish ? "npm" : "local",
+    publishable ? "npm" : "local",
   )
   const preview = JSON.parse(
     read(

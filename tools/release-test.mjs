@@ -49,6 +49,7 @@ try {
   const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"))
   assert.equal(manifest.name, "reinkit")
   assert.equal(manifest.version, version)
+  assert.equal(manifest.repository.url, "git+https://github.com/Willis-Chen/reinkit.git")
   assert.equal(manifest.private, process.argv[5] !== "npm")
   const { reinkitMonitor, scripts } = manifest
   assert.equal(reinkitMonitor.repo, repo)
