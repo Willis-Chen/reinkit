@@ -23,7 +23,7 @@ struct DeviceSources: View {
     case "adbd": "填写设备的 adbd 地址，直接连接，不加入本机 ADB Server。"
     case "hdc": "填写本机或远程 HDC Server 地址，连接仅在本次运行中保留。"
     case "hdcd": "填写无线调试地址，通过本机 HDC Server 连接。"
-    default: "本机 ADB 已自动连接。其他服务器地址会保存在本机，请仅添加可信地址。"
+    default: "自动检测本机 ADB。其他服务器地址会保存在本机，请仅添加可信地址。"
     }
   }
   private var placeholder: String {
@@ -167,6 +167,18 @@ struct DeviceSources: View {
           ScrollView {
             VStack(spacing: 10) {
               ForEach(sources, id: \.self) { item in sourceRow(item) }
+              if platform == .android, fleet.localAdbStopped, let error = fleet.adbError {
+                HStack {
+                  Text(error).foregroundStyle(.orange)
+                  if fleet.adbMissing {
+                    Link(
+                      "下载平台工具",
+                      destination: URL(
+                        string: "https://developer.android.com/tools/releases/platform-tools")!)
+                  }
+                  Spacer()
+                }.font(.callout)
+              }
             }
           }.frame(maxHeight: .infinity)
         }
@@ -272,7 +284,11 @@ struct DeviceSources: View {
       Text(verbatim: address).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
         .foregroundStyle(.secondary).help(address)
       Spacer()
-      if failed || unauthorized {
+      if item == Self.local && fleet.localAdbStopped {
+        Text("ADB 未启动").foregroundStyle(.orange)
+        Button(fleet.startingAdb ? "启动中…" : "启动 ADB") { fleet.startLocalAdb() }
+          .disabled(fleet.startingAdb || !fleet.running).accessibilityIdentifier("android.startAdb")
+      } else if failed || unauthorized {
         Text(failed ? "无法连接" : "未授权").foregroundStyle(.orange)
       } else {
         Text("\(devices.filter { $0.source == item && $0.available }.count) 在线").foregroundStyle(

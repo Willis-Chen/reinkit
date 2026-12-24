@@ -6,6 +6,7 @@ struct WebConfiguration: Equatable {
   var width = "1280"
   var height = "720"
   var origins = ""
+  var restricted = false
   var headed = false
   var takeover = true
   var text = true
@@ -28,7 +29,9 @@ struct WebConfiguration: Equatable {
     else {
       return "宽、高均需填写 2 到 8192 的整数。"
     }
-    if !allowed.allSatisfy({ valid($0, origin: true) }) { return "额外来源只填协议、主机和端口，多项用逗号分隔。" }
+    if restricted && !allowed.allSatisfy({ valid($0, origin: true) }) {
+      return "额外来源只填协议、主机和端口，多项用逗号分隔。"
+    }
     return nil
   }
   var command: [String: Any]? {
@@ -37,7 +40,8 @@ struct WebConfiguration: Equatable {
     }
     return [
       "type": "webCreate", "url": address, "engine": engine, "width": w, "height": h,
-      "origins": allowed, "takeover": takeover, "text": takeover && text, "headed": headed,
+      "mode": restricted ? "restricted" : "public", "origins": restricted ? allowed : [],
+      "takeover": takeover, "text": takeover && text, "headed": headed,
     ]
   }
 }
@@ -93,8 +97,20 @@ struct WebCreation: View {
           }.monospacedDigit()
         }
         GridRow {
-          Text("额外来源")
-          TextField("可选，多项用逗号分隔", text: $draft.origins).accessibilityLabel("额外授权来源")
+          Text("访问范围")
+          HStack(spacing: 10) {
+            Picker("访问范围", selection: $draft.restricted) {
+              Text("普通浏览").tag(false)
+              Text("受限浏览").tag(true)
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 174)
+            if draft.restricted {
+              TextField("额外来源，可用逗号分隔", text: $draft.origins).accessibilityLabel("额外授权来源")
+                .help("仅允许起始来源和列出的来源，例如 https://cdn.example.com")
+            } else {
+              Text("允许公网跳转和跨站资源").font(.callout).foregroundStyle(.secondary)
+                .help("本机和内网仅允许起始网址的来源。")
+            }
+          }
         }
       }.textFieldStyle(.roundedBorder).controlSize(.large)
       HStack(spacing: 22) {

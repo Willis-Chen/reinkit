@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises"
 import type { BrowserContext, Page } from "playwright-core"
 
 export function site(input: string) {
@@ -25,6 +26,17 @@ export function policy(origins: readonly string[]) {
   }
 }
 export type Allows = ReturnType<typeof policy>
+// A child frame may still have no URL at DOMContentLoaded. Do not expose it
+// until it has committed an authorized URL or has detached.
+export async function waitForReadable(page: Page, allows: Allows) {
+  const deadline = performance.now() + 5000
+  while (!page.isClosed() && page.frames().some((frame) => frame.url() === "")) {
+    if (performance.now() >= deadline) throw new Error("BROWSER_LOAD_TIMEOUT")
+    await delay(25)
+  }
+  if (!readable(page, allows)) throw new Error("ORIGIN_DENIED")
+}
+
 export function readable(page: Page, allows: Allows) {
   return (
     !page.isClosed() &&
@@ -48,33 +60,4 @@ export function unavailable(context: BrowserContext, allows: Allows, only?: Page
   if (!pages.some((p) => !p.isClosed())) return "NO_SURFACES"
   if (!pages.some((p) => readable(p, allows))) return "ORIGIN_DENIED"
   return undefined
-}
-
-// Only install routes on our private contexts. The owner of an attached page controls its network.
-export async function restrict(context: BrowserContext, allows: Allows) {
-  await context.routeWebSocket("**/*", (socket) => socket.close())
-  await context.route("**/*", async (route) => {
-    const request = route.request()
-    if (!allows(request.url())) return route.abort("blockedbyclient")
-    // route.continue() also follows redirects that don't invoke this handler again.
-    // Check each hop before letting the browser follow it.
-    try {
-      const response = await route.fetch({ maxRedirects: 0, timeout: 10000 })
-      try {
-        const location = response.headers().location
-        if (
-          response.status() >= 300 &&
-          response.status() < 400 &&
-          location &&
-          !allows(new URL(location, request.url()).href)
-        )
-          return await route.abort("blockedbyclient")
-        await route.fulfill({ response })
-      } finally {
-        await response.dispose()
-      }
-    } catch {
-      await route.abort("failed")
-    }
-  })
 }

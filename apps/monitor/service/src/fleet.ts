@@ -9,18 +9,23 @@ export function deviceList(
   ios: IOSDeviceInfo[] | null | undefined,
 ) {
   const current = sources.flatMap((source) => snapshots.get(source) ?? [])
+  const stopped = current.find((s) => "localAdbStopped" in s && s.localAdbStopped)
   const failed = current.filter((s) => s.failed).map((s) => s.source)
+  const unavailable = failed.filter((source) => source !== stopped?.source)
   const connected = current.flatMap(({ source, devices }) => devices.map((d) => ({ ...d, source })))
   return {
     devices: [...connected, ...(ios ?? [])],
     pending: current.length < sources.length || ios === undefined,
     failed,
+    ...(stopped ? { localAdbStopped: true } : {}),
     unavailable: ios === null ? ["ios"] : [],
-    message: failed.length
-      ? `无法连接设备源 ${failed.join("、")}`
-      : ios === null && !connected.length
-        ? "无法读取 iOS 设备，请检查 Xcode 和模拟器。"
-        : undefined,
+    message: unavailable.length
+      ? `无法连接设备源 ${unavailable.join("、")}`
+      : stopped
+        ? "本机 ADB 未启动，可在「添加设备 → Android」中启动。"
+        : ios === null && !connected.length
+          ? "无法读取 iOS 设备，请检查 Xcode 和模拟器。"
+          : undefined,
   }
 }
 

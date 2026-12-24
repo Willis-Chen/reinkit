@@ -2,7 +2,12 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { type AdbDevice, AdbTransport } from "../android-adb.js"
 import { localServer, parseSource } from "./server.js"
 
-export type AdbSnapshot = { source: string; devices: AdbDevice[]; failed: boolean }
+export type AdbSnapshot = {
+  source: string
+  devices: AdbDevice[]
+  failed: boolean
+  localAdbStopped?: boolean
+}
 
 /** One subscription per source. A slow or unavailable server never blocks a healthy one. */
 export class AdbDiscovery {
@@ -38,7 +43,7 @@ export class AdbDiscovery {
           if (signal.aborted) return
           this.publish({ source, devices, failed: false })
         }
-      } catch {
+      } catch (error) {
         if (signal.aborted) return
         const { direct, address } = parseSource(source)
         this.publish({
@@ -47,6 +52,9 @@ export class AdbDiscovery {
             ? [{ platform: "android", targetId: source, serial: address, state: "offline" }]
             : [],
           failed: true,
+          ...(source === localServer && (error as NodeJS.ErrnoException).code === "ECONNREFUSED"
+            ? { localAdbStopped: true }
+            : {}),
         })
       }
       // Only discovery retries. Session ownership and writes are never replayed.

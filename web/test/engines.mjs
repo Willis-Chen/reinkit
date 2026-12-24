@@ -4,6 +4,19 @@ import { BrowserDevice } from "@reinkit/host"
 import { activate, extension, fixture, grants, node } from "./fixture.mjs"
 
 for (const engine of ["firefox", "webkit"]) {
+  test(`${engine} checks the final destination before a second redirect`, async (t) => {
+    const { url } = await fixture(t)
+    const blocked = await fixture(t)
+    const redirect = (target) => `${url}/redirect?${encodeURIComponent(target)}`
+    const device = new BrowserDevice("web", {
+      url: redirect(redirect(blocked.url)),
+      monitor: "watch",
+      engine,
+    })
+    await assert.rejects(device.openSession(grants), /ORIGIN_DENIED/)
+    await assert.rejects(device.openMonitorPreview(grants), /ORIGIN_DENIED/)
+    assert.deepEqual(blocked.requests, [])
+  })
   test(`${engine} managed browser: isolated page, input, click, screenshot and new tab`, async (t) => {
     const { url } = await fixture(t)
     const session = await new BrowserDevice("web", {

@@ -14,6 +14,7 @@ import {
   isHdcSource,
   loadCloudProvider,
   sharedBrowsers,
+  startLocalAdbServer,
 } from "@reinkit/host"
 import { BrowserOwner, type CreateBrowser, creationError } from "./browser-owner.js"
 import { type CloudCommand, CloudWall } from "./cloud.js"
@@ -170,6 +171,22 @@ function receive(snapshot: AdbSnapshot | HdcSnapshot) {
 const discovery = new AdbDiscovery(receive)
 const harmony = new HdcDiscovery(receive)
 
+async function startAdb() {
+  try {
+    await startLocalAdbServer()
+  } catch (error) {
+    const adbMissing = error instanceof Error && error.message === "ADB_NOT_FOUND"
+    return send({
+      type: "localAdb",
+      adbMissing,
+      message: adbMissing
+        ? "未找到 adb，请安装 Android SDK Platform-Tools。"
+        : "ADB 启动失败，请检查本机 5037 端口和 SDK。",
+    })
+  }
+  return send({ type: "localAdb" })
+}
+
 // Start consuming stdin after optional provider initialization. The native
 // client can send its first discovery command immediately after launch.
 input = createInterface({ input: process.stdin })
@@ -180,6 +197,7 @@ try {
       | CloudCommand
       | WebRequest
       | CreateBrowser
+      | { type: "startLocalAdb" }
       | { type: "webClose"; serial: string }
       | { type: "list"; webOnly?: boolean; sources?: string[]; refresh?: boolean } =
       JSON.parse(line)
@@ -209,6 +227,8 @@ try {
       } catch {
         await send({ type: "devices", message: "设备源地址无效，请检查主机和端口。" })
       }
+    } else if (command.type === "startLocalAdb") {
+      void startAdb().catch(pipeClosed)
     } else if (command.type === "webCreate" || command.type === "webClose") {
       void manageBrowser(command).catch(() => input.close())
     } else if (

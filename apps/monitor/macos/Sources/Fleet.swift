@@ -88,6 +88,10 @@ final class Fleet: ObservableObject {
   private let settings = MonitorSettings()
   @Published private(set) var sources: [String] = []
   @Published private(set) var failedSources: [String] = []
+  @Published private(set) var localAdbStopped = false
+  @Published private(set) var startingAdb = false
+  @Published private(set) var adbMissing = false
+  @Published private(set) var adbError: String?
   private var nextID = 0
   private var contacts: [Int: [(Monitor, String)]] = [:]
   var onExit: (() -> Void)?
@@ -144,6 +148,7 @@ final class Fleet: ObservableObject {
     ownedWeb.removeAll()
     running = false
     refreshing = false
+    startingAdb = false
     stopAll()
     discoveryMessage = "SDK 服务已退出，请重新打开应用。"
     if let exit = onExit {
@@ -160,6 +165,14 @@ final class Fleet: ObservableObject {
       bridge.close()
       closed()
     }
+  }
+
+  func startLocalAdb() {
+    guard running, localAdbStopped, !startingAdb else { return }
+    startingAdb = true
+    adbError = nil
+    adbMissing = false
+    send(["type": "startLocalAdb"])
   }
 
   func refresh() {
@@ -199,9 +212,19 @@ final class Fleet: ObservableObject {
   }
 
   private func receive(_ event: Event, _ data: Data) {
-    if event.type == "devices" {
+    if event.type == "localAdb" {
+      startingAdb = false
+      adbMissing = event.adbMissing ?? false
+      adbError = event.message
+      if event.message == nil { refresh() }
+    } else if event.type == "devices" {
       refreshing = event.pending ?? false
       failedSources = event.failed ?? []
+      localAdbStopped = event.localAdbStopped ?? false
+      if !localAdbStopped {
+        adbMissing = false
+        adbError = nil
+      }
       if discoveryMessage != event.message { discoveryMessage = event.message }
       if let devices = event.devices {
         let unavailable = event.unavailable ?? []

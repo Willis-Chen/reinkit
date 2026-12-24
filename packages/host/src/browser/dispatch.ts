@@ -1,6 +1,6 @@
 import type { BrowserAction } from "@reinkit/protocol"
 import type { Page } from "playwright-core"
-import { type Allows, readable } from "./policy.js"
+import { type Allows, readable, waitForReadable } from "./policy.js"
 import { choices, lifetime, snapshot, type Tab, type View } from "./view.js"
 
 type Dispatch = {
@@ -126,7 +126,7 @@ export async function dispatch({ action, view, tabs, allows, signal, markSent }:
       if (action.type === "browser.newTab") dest = await page.context().newPage()
       try {
         await dest.goto(url, navigation)
-        if (!readable(dest, allows)) throw new Error("ORIGIN_DENIED")
+        await waitForReadable(dest, allows)
       } catch (e) {
         if (dest !== page) await dest.close()
         throw e

@@ -8,7 +8,7 @@ ReinKit 专注于设备交互。任务规划、用例组织和业务结果判定
 
 支持已授权 ADB 的 Android 8.0（API 26）及以上实验室设备。[HarmonyOS 接入](docs/18-harmony.md)支持本地和远程 HDC Server、Connect 网络设备。基础观察和输入使用系统 UITest，已安装兼容官方扩展且转发可达的设备可以直接投屏。iOS 模拟器支持 UI 树、投屏和手势控制。iOS 设备回归仅使用 ReinKit 专用模拟器，另保留 [USB iPhone 接入入口](docs/17-ios.md#usb-iphone-初始化)。
 
-[桌面 Web](docs/19-web.md) 支持托管 Chromium、Firefox、WebKit，以及借用已有 Playwright Page 或 BrowserContext。通过 SDK 或独立 stdio MCP 操作，无须连接手机。在 Mac 上打开 [Monitor 的「添加设备 → Web」](docs/19-web.md#在-monitor-中观看和接管)，填写网址、选择引擎和视口，点击「创建并投屏」。首次使用按需准备对应的 Playwright 引擎和带 libx264 的 FFmpeg。运行 `make demo-web-wall` 可用两个本地标签页试用，还可在同一面板新建浏览器。
+[桌面 Web](docs/19-web.md) 支持托管 Chromium、Firefox、WebKit，以及借用已有 Playwright Page 或 BrowserContext。通过 SDK 或独立 stdio MCP 操作，无须连接手机。在 Mac 上打开 [Monitor 的「添加设备 → Web」](docs/19-web.md#在-monitor-中观看和接管)，填写网址、选择引擎和视口，点击「创建并投屏」。默认的「普通浏览」允许公网跳转和跨站资源。「受限浏览」按来源授权，SDK 会话和 MCP 仍沿用来源限制。首次使用按需准备对应的 Playwright 引擎和带 libx264 的 FFmpeg。运行 `make demo-web-wall` 可用两个本地标签页试用，还可在同一面板新建浏览器。
 
 ReinKit 通过 `DeviceSession` 让 Agent 观察界面、操作设备和查询执行结果。PC Host 使用 TypeScript 和 Node.js 管理设备与连接。Android 侧由 Shell Runtime 和配套 APK 协作，Host 通过一个控制连接和按需打开的独立音视频轨操作设备。
 
@@ -153,7 +153,7 @@ make runtime-start SERIAL=emulator-5554
 make run-macos
 ```
 
-Host 默认向已运行的本机 ADB Server（`127.0.0.1:5037`）订阅设备变化。点设备列表的「＋」可添加其他 ADB Server 或直连设备，输入 `主机:端口`。直连使用设备的 adbd 端口，无需执行 `adb connect`。只有选机后才连接 Runtime。通过对应来源部署时，可以使用以下两种目标格式，地址仅作示例。
+Host 默认向已运行的本机 ADB Server（`127.0.0.1:5037`）订阅设备变化。服务未启动时，可在「添加设备 → Android」点击「启动 ADB」。这一步只启动本机服务，设备或模拟器和 Android Runtime 仍需单独准备。点设备列表的「＋」可添加其他 ADB Server 或直连设备，输入 `主机:端口`。直连使用设备的 adbd 端口，无需执行 `adb connect`。只有选机后才连接 Runtime。通过对应来源部署时，可以使用以下两种目标格式，地址仅作示例。
 
 ```sh
 make runtime-start SERIAL=adb://192.0.2.1:5038/emulator-5554  # 指定 Server 和序列号

@@ -66,6 +66,7 @@ export {
   keyboardKeys as editorKeyNames,
 } from "@reinkit/protocol"
 export { AdbDiscovery, type AdbSnapshot } from "./adb/discovery.js"
+export { startLocalAdbServer } from "./adb/local.js"
 export type { AppGrant, AppState, AppWrite } from "./agent-apps.js"
 export {
   type AgentAccess,

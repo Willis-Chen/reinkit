@@ -2,6 +2,7 @@ import { BrowserDevice, type BrowserSession } from "@reinkit/host"
 
 export type CreateBrowser = {
   type: "webCreate"
+  mode?: "public" | "restricted"
   url: string
   origins: string[]
   engine: "chromium" | "firefox" | "webkit"
@@ -15,7 +16,7 @@ export type CreateBrowser = {
 // Ownership is separate from watching. A viewer can only destroy contexts
 // it created itself, even if another process explicitly shared write access.
 export class BrowserOwner {
-  private readonly sessions = new Map<string, BrowserSession>()
+  private readonly sessions = new Map<string, Pick<BrowserSession, "close">>()
   private closed = false
   private opening: Promise<string> | undefined
 
@@ -27,7 +28,17 @@ export class BrowserOwner {
     return this.opening
   }
   private async start(request: CreateBrowser) {
-    const { url, origins, engine, width, height, headed, takeover, text } = request
+    const {
+      url,
+      origins,
+      engine,
+      width,
+      height,
+      headed,
+      takeover,
+      text,
+      mode = "restricted",
+    } = request
     const site = URL.parse(url)
     if (
       !site ||
@@ -40,6 +51,8 @@ export class BrowserOwner {
     if (
       !["chromium", "webkit", "firefox"].includes(engine) ||
       !Array.isArray(origins) ||
+      (mode !== "public" && mode !== "restricted") ||
+      (mode === "public" && origins.length !== 0) ||
       !origins.every((o) => typeof o === "string") ||
       ![headed, takeover, text].every((o) => typeof o === "boolean")
     )
@@ -53,14 +66,18 @@ export class BrowserOwner {
       origins: [site.origin, ...origins],
       monitor: takeover ? "takeover" : "watch",
     })
-    const session = await device.openSession({
+    const options: Parameters<BrowserDevice["openSession"]>[0] = {
       permissions: [
         "ui.observe",
         ...(takeover ? ["control" as const] : []),
         ...(takeover && text ? ["input.text" as const] : []),
       ],
       required: ["ui.observe"],
-    })
+    }
+    const session =
+      mode === "public"
+        ? await device.openMonitorPreview(options)
+        : await device.openSession(options)
     const id = session.monitorId
     if (!id || this.closed) {
       await session.close()
@@ -89,6 +106,9 @@ export function creationError(error: unknown) {
     case "INVALID_URL":
       return "请输入完整的 HTTP 或 HTTPS 网址，不能包含账号密码。"
     case "ORIGIN_DENIED":
+      return "跳转或内嵌页面超出访问范围。请检查网址，或在受限浏览中补充可信来源。"
+    case "BROWSER_LOAD_TIMEOUT":
+      return "页面或内嵌内容加载超时，请检查网络后重试。"
     case "INVALID_ORIGIN":
       return "请检查额外授权来源，每项只填写协议、主机和端口。"
     case "FFMPEG_REQUIRED":
@@ -98,7 +118,7 @@ export function creationError(error: unknown) {
     case "BUSY":
       return "已有浏览器正在启动，请稍候。"
     case "BROWSER_START_FAILED":
-      return "页面加载失败。请检查网址、服务状态及跳转所需的授权来源。"
+      return "页面加载失败。请检查网址、网络和站点服务状态。"
     default:
       return "浏览器启动失败。请检查所选 Playwright 引擎是否已安装，以及本机共享目录是否可用。"
   }

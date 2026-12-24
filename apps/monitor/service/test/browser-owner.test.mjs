@@ -24,11 +24,15 @@ test("Web creation rejects unsafe sources and invalid options before launch", as
     [{ height: 8193 }, "INVALID_VIEWPORT"],
     [{ width: 12.5 }, "INVALID_VIEWPORT"],
     [{ engine: "unknown" }, "INVALID_OPTIONS"],
+    [{ mode: "unknown" }, "INVALID_OPTIONS"],
+    [{ mode: "public", origins: ["http://localhost:3000"] }, "INVALID_OPTIONS"],
     [{ takeover: "false" }, "INVALID_OPTIONS"],
   ]) {
     await assert.rejects(owner.create({ ...request, ...options }), { message })
   }
   assert.doesNotMatch(creationError(new Error("private driver details")), /private/)
+  assert.match(creationError(new Error("ORIGIN_DENIED")), /访问范围/)
+  assert.match(creationError(new Error("BROWSER_LOAD_TIMEOUT")), /超时/)
   await owner.close()
 })
 

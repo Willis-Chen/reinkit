@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createConnection, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,6 +11,7 @@ import {
   AdbTransport,
   bindAgentTargets,
   installAndroidCompanion,
+  startLocalAdbServer,
 } from "@reinkit/host"
 
 async function listen(t, accept) {
@@ -91,6 +92,44 @@ test("Companion streams once, skips installed packages and cancels a pending ins
   controller.abort()
   await assert.rejects(pending, /COMPANION_CANCELLED/)
   assert.equal(uploads.length, 2)
+})
+
+test("only a refused local ADB probe permits one explicit start, followed by a healthy probe", async (t) => {
+  const sdk = await mkdtemp(join(tmpdir(), "reinkit-adb-"))
+  const env = { ...process.env }
+  t.after(async () => {
+    process.env = env
+    await rm(sdk, { recursive: true, force: true })
+  })
+  process.env = {
+    ...env,
+    ANDROID_HOME: sdk,
+    ANDROID_ADB_SERVER_PORT: "9999",
+    ADB_SERVER_SOCKET: "tcp:other:9999",
+  }
+  const tools = join(sdk, "platform-tools")
+  await mkdir(tools)
+  await writeFile(
+    join(tools, "adb"),
+    `#!/bin/sh
+test -z "$ANDROID_ADB_SERVER_PORT$ADB_SERVER_SOCKET" || exit 1
+echo "$*" >> "$ANDROID_HOME/calls"
+`,
+    { mode: 0o700 },
+  )
+  let probes = 0
+  const list = t.mock.method(AdbTransport, "listDevices", async () => {
+    if (++probes === 1) throw Object.assign(new Error("closed"), { code: "ECONNREFUSED" })
+    return []
+  })
+  await Promise.all([startLocalAdbServer(), startLocalAdbServer()])
+  assert.equal(probes, 2)
+  await startLocalAdbServer()
+  list.mock.mockImplementation(async () => {
+    throw new Error("invalid protocol")
+  })
+  await assert.rejects(startLocalAdbServer(), /invalid protocol/)
+  assert.equal(await readFile(join(sdk, "calls"), "utf8"), "-P 5037 start-server\n")
 })
 
 test("default server and explicit routing reject ambiguous targets", async () => {

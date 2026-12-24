@@ -13,7 +13,7 @@ import {
   type SessionEvent,
   type SessionOptions,
 } from "@reinkit/protocol"
-import type { Page } from "playwright-core"
+import type { Frame, Page } from "playwright-core"
 import type { DeviceSession, Subscription } from "../index.js"
 import { TargetError } from "../target-error.js"
 import { dispatch } from "./dispatch.js"
@@ -175,18 +175,36 @@ export class BrowserSession implements DeviceSession {
     const tab: Tab = { page, surfaceId, version: 1 }
     this.tabs.set(surfaceId, tab)
     let visible = readable(page, this.link.allows)
-    const changed = () => {
-      tab.version++
-      if (this.view?.tab === tab) {
-        this.view = undefined
-        this.image = undefined
-      }
+    let pending: ReturnType<typeof setTimeout> | undefined
+    const refresh = () => {
+      clearTimeout(pending)
+      pending = undefined
       const wasVisible = visible
       visible = readable(page, this.link.allows)
       if (visible || wasVisible)
         this.emit({ type: "surface.changed", data: { surfaceId, geometryVersion: tab.version } })
       if (!visible && this.unavailable()) this.revoke()
       this.sharing?.refresh(tab)
+    }
+    const changed = (frame?: Frame) => {
+      tab.version++
+      if (this.view?.tab === tab) {
+        this.view = undefined
+        this.image = undefined
+      }
+      // Sibling frames often commit at different times. Keep the operator's
+      // selection while waiting. Video and input still require readable().
+      if (
+        this.link.preview &&
+        visible &&
+        frame &&
+        frame !== page.mainFrame() &&
+        page.frames().some((child) => child.url() === "")
+      ) {
+        pending ??= setTimeout(refresh, 5000)
+        return
+      }
+      refresh()
     }
     const remove = () => {
       changed()
@@ -196,6 +214,7 @@ export class BrowserSession implements DeviceSession {
     }
     page.on("framenavigated", changed).on("framedetached", changed).on("close", remove)
     this.detach.set(page, () => {
+      clearTimeout(pending)
       page.off("framenavigated", changed).off("framedetached", changed).off("close", remove)
       this.detach.delete(page)
     })

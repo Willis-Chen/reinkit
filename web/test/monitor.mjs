@@ -53,6 +53,22 @@ const click = async (locator) => {
   return extension("pointer.click", { x: Math.floor(x + width / 2), y: Math.floor(y + height / 2) })
 }
 
+test("Monitor keeps takeover while sibling frames commit at different times", async (t) => {
+  const { url, requests } = await isolate(t)
+  const device = new BrowserDevice("web", { url: `${url}/siblings`, monitor: "takeover" })
+  const preview = await device.openMonitorPreview(grants)
+  t.after(() => preview.close())
+  assert.equal(preview.act, undefined)
+  const viewer = await watch(t)
+  assert(await viewer.send("take"))
+  await viewer.wait((f) => f.access === "held" && f.data.length)
+  const before = viewer.frame.stream
+  assert(await viewer.send("input", { action: extension("pointer.click", { x: 40, y: 30 }) }))
+  await until(() => requests.includes("/second") && requests.includes("/delayed"))
+  await viewer.wait((f) => f.stream !== before && f.data.length)
+  assert.equal(viewer.frame.access, "held")
+})
+
 test(
   "stdio MCP and two viewers share one session without consuming observations",
   { timeout: 25000 },

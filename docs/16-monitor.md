@@ -46,7 +46,7 @@ tools/        跨模块检查与专用模拟器验证
 
 ### Web 浏览器
 
-打开「添加设备 → Web」，填写起始网址，选择 Chromium、Firefox 或 WebKit。视口默认 1280 × 720 CSS 像素，可选预设或直接编辑宽、高。需要跨来源加载时填写额外来源。默认在后台运行，创建面板预选「选中时接管」和「允许文本输入」，都可取消。取消接管后只能观看。点击「创建并投屏」后自动选中新卡片。运行 `make demo-web-wall` 可用预填的本地网址体验。
+打开「添加设备 → Web」，填写起始网址，选择 Chromium、Firefox 或 WebKit。视口默认 1280 × 720 CSS 像素，可选预设或直接编辑宽、高。「普通浏览」默认支持公网跳转和跨站资源。本机和内网仅允许起始来源。如需限定来源或允许另一个本地端口，选择「受限浏览」并按需填写额外来源。默认在后台运行，创建面板预选「选中时接管」和「允许文本输入」，都可取消。取消接管后只能观看。点击「创建并投屏」后自动选中新卡片。运行 `make demo-web-wall` 可用预填的本地网址体验。
 
 停止投屏后浏览器仍可从「已发现」重新加入。点「本窗口创建」旁的「关闭浏览器」并确认，可结束该浏览器的所有标签页。退出 Monitor 时回收本窗口创建的浏览器。标为「外部共享」的会话由原进程管理，通过 `--monitor` 或 SDK 显式共享，授权接管需加 `--allow-takeover` 或使用对应 SDK 选项。
 
@@ -54,14 +54,16 @@ tools/        跨模块检查与专用模拟器验证
 
 ### Android
 
-在 macOS 14.4 或以上版本安装 Xcode 命令行工具、Node.js 22+ 和 npm 10+。默认源需要已启动的本机 ADB Server。首次在仓库根目录执行 `make init`。部署 Android 的工具链和非 Root 要求见[快速开始](../README.md)。
+在 macOS 14.4 或以上版本安装 Xcode 命令行工具、Node.js 22+ 和 npm 10+。默认 Android 来源使用本机 ADB Server。首次在仓库根目录执行 `make init`。部署 Android 的工具链和非 Root 要求见[快速开始](../README.md)。
 
 ```sh
 make runtime-start SERIAL=emulator-5554   # 换成实际目标。已有 Runtime 可跳过
 make run-macos
 ```
 
-`make build-macos` 只构建，在 `apps/monitor/macos/build/ReinKit Monitor.app` 生成本机架构的应用，可直接双击。打包使用当前 Node 可执行文件、锁文件对应的 SDK 运行依赖和项目图标。产物仅做本地临时签名，未公证。移动设备投屏和观看外部共享的浏览器无需在客户端安装 FFmpeg。Host 通过 TCP 访问 ADB 服务，Finder 启动时无需配置 `adb` 的搜索路径。Monitor 不会启动或重启 ADB Server。
+`make build-macos` 只构建，在 `apps/monitor/macos/build/ReinKit Monitor.app` 生成本机架构的应用，可直接双击。打包使用当前 Node 可执行文件、锁文件对应的 SDK 运行依赖和项目图标。产物仅做本地临时签名，未公证。移动设备投屏和观看外部共享的浏览器无需在客户端安装 FFmpeg。Host 通过 TCP 访问 ADB 服务，发现本身不启动进程。
+
+本机 5037 端口拒绝连接时，点「启动 ADB」可让 Host 先复查端口，再按需执行本机的 `adb -P 5037 start-server`。启动成功后自动刷新列表。Host 查找 Android SDK 环境变量指定的 platform-tools、`~/Library/Android/sdk/platform-tools`、PATH 和 Homebrew 常用目录。未找到时可从面板打开平台工具下载页。其他连接故障、远端来源和直连设备不提供启动按钮。此操作不重启现有服务，不创建模拟器，也不部署 Runtime。
 
 点「添加设备」、侧栏「＋」或按 ⌘N。按平台查看在线数量、机型、设备标识和连接状态。点击「投屏」添加一台，点击「定位」选中已投屏的设备。Android 和鸿蒙可在同一面板添加或移除来源。默认保留 `127.0.0.1:5037`，额外的 Android 地址保存在 [`~/.reinkit/config/adb-sources.json`](02-host-sdk.md#宿主机数据目录)，鸿蒙地址仅在本次使用。只添加可信地址。
 

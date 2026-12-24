@@ -5,7 +5,33 @@ export async function fixture(t) {
   const requests = []
   let stream
   const server = createServer((request, response) => {
+    // Accept both request-target forms used by the browser engines.
+    if (request.url.startsWith("http://")) {
+      const url = new URL(request.url)
+      request.url = url.pathname + url.search
+    }
     requests.push(request.url)
+    if (request.url === "/siblings") {
+      response.writeHead(200, { "Content-Type": "text/html" })
+      response.end(`<button style="width:200px;height:80px">Show frames</button>
+        <script>document.querySelector("button").onclick = () => {
+          for (const src of ["/second", "/delayed"]) {
+            const frame = document.createElement("iframe")
+            frame.src = src
+            document.body.append(frame)
+          }
+        }</script>`)
+      return
+    }
+    if (request.url === "/frame") {
+      response.writeHead(200, { "Content-Type": "text/html" })
+      response.end('<h1>Delayed frame</h1><iframe src="/delayed"></iframe>')
+      return
+    }
+    if (request.url === "/delayed") {
+      setTimeout(() => response.end("Ready"), 350)
+      return
+    }
     if (request.url === "/events") {
       response.writeHead(200, { "Content-Type": "text/event-stream" })
       response.write("data: In progress\n\n")

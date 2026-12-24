@@ -33,6 +33,27 @@ function tools(session) {
   return { observe, act, send }
 }
 
+test("a pending iframe may commit after DOMContentLoaded without relaxing authorization", async (t) => {
+  const { url, requests } = await fixture(t)
+  const session = await new BrowserDevice("web", { url: `${url}/frame` }).openSession(grants)
+  t.after(() => session.close())
+  assert(requests.includes("/delayed"))
+  assert(node(await tools(session).observe(), "Delayed frame"))
+})
+
+test("a second redirect cannot contact a different local origin in either mode", async (t) => {
+  const { url } = await fixture(t)
+  const blocked = await fixture(t)
+  const redirect = (target) => `${url}/redirect?${encodeURIComponent(target)}`
+  const device = new BrowserDevice("web", {
+    url: redirect(redirect(blocked.url)),
+    monitor: "watch",
+  })
+  await assert.rejects(device.openSession(grants), /ORIGIN_DENIED/)
+  await assert.rejects(device.openMonitorPreview(grants), /ORIGIN_DENIED/)
+  assert.deepEqual(blocked.requests, [])
+})
+
 test("owned Chromium: isolation, event, receipt, input, screenshot, navigation, tab identity and cleanup", async (t) => {
   const { url } = await fixture(t)
   const provider = new BrowserProvider({ web: { url } })

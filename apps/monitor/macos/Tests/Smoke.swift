@@ -70,6 +70,13 @@ private func checkDisplay(_ monitor: Monitor, _ serial: String, _ quality: Quali
 private func exerciseInput(_ monitor: Monitor, button: CGPoint) async throws {
   let screen = monitor.screen
   guard let window = screen.window else { throw Failure(reason: "no window") }
+  if !window.isKeyWindow {
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate()
+  }
+  try await waitFor("active Android input window") {
+    window.isKeyWindow && screen.interactive && screen.window === window
+  }
   let image = screen.picture
   func location(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
     screen.convert(
@@ -193,6 +200,7 @@ private func verifyReadOnlyTree(_ tile: Monitor) async throws {
         $0 as? DeviceGroup === tile.screen.group
       }
   }
+  let originalPicture = tile.screen.convert(tile.screen.picture, to: nil)
   fleet.showsTree = true
   try await waitFor("manual tree") { !tile.treePending }
   guard tile.treeObservation == nil, let row = tile.tree.first(where: { $0.depth > 0 }),
@@ -209,6 +217,14 @@ private func verifyReadOnlyTree(_ tile: Monitor) async throws {
   fleet.showsTree = false
   guard tile.tree.isEmpty, tile.screen.highlight == nil && tile.selectedNode == nil else {
     throw Failure(reason: "stale outline")
+  }
+  // Closing the inspector reflows the wall. A geometry change during the
+  // next press correctly cancels that contact, so wait before mapping input.
+  var previous: CGRect?
+  try await waitFor("restored layout after tree inspection", seconds: 4) {
+    let current = tile.screen.convert(tile.screen.picture, to: nil)
+    defer { previous = current }
+    return current == originalPicture && previous == current
   }
   print(
     "PASS read-only automatic AX, manual query and aligned optional highlight",
@@ -1107,6 +1123,17 @@ private func verifyWeb(_ fleet: Fleet, _ serial: String, _ second: String, _ poi
   }
   fleet.showGrid()
   var request = WebConfiguration()
+  request.origins = "invalid"
+  guard request.command?["mode"] as? String == "public",
+    request.command?["origins"] as? [String] == []
+  else { throw Failure(reason: "public Web defaults") }
+  request.restricted = true
+  guard request.command == nil else { throw Failure(reason: "invalid restricted origin") }
+  request.origins = "https://example.org"
+  guard request.command?["mode"] as? String == "restricted",
+    request.command?["origins"] as? [String] == ["https://example.org"]
+  else { throw Failure(reason: "restricted Web origins") }
+  request.restricted = false
   request.width = "8193"
   guard request.command == nil else { throw Failure(reason: "invalid Web width") }
   request.width = "1536"

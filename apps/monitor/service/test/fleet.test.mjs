@@ -137,6 +137,17 @@ test("a tree requested before a gesture cannot repopulate its AX references afte
   assert.deepEqual(events, [])
 })
 
+test("only a refused local server offers startup, other sources remain independent", () => {
+  const source = "adb://127.0.0.1:5037"
+  const snapshot = { source, failed: true, devices: [] }
+  const list = (s) => deviceList([source], new Map([[source, s]]), [])
+  assert.equal(list(snapshot).localAdbStopped, undefined)
+  const refused = list({ ...snapshot, localAdbStopped: true })
+  assert.equal(refused.localAdbStopped, true)
+  assert.match(refused.message, /ADB 未启动/)
+  assert.equal(list({ ...snapshot, failed: false }).message, undefined)
+})
+
 test("mixed discovery preserves platform and target identity across independent source updates", () => {
   const sources = ["adb://a:5037", "adb://b:5037"]
   const snapshots = new Map()

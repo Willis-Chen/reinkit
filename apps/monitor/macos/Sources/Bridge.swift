@@ -64,6 +64,7 @@ struct Event: Decodable {
   let id: Int?
   let devices: [Device]?
   let failed: [String]?
+  let localAdbStopped, adbMissing: Bool?
   let pending, retryable: Bool?
   let nodes: [RemoteNode]?
   let observationId: String?

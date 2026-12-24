@@ -5,7 +5,9 @@ import { installWebEncoder } from "../ffmpeg.js"
 import type { Device, Target, TargetManager } from "../index.js"
 import { TargetError } from "../target-error.js"
 import { installEngine } from "./install.js"
-import { policy, readable, restrict, site, unavailable } from "./policy.js"
+import { browserNetwork } from "./network.js"
+import { policy, readable, site, unavailable, waitForReadable } from "./policy.js"
+import { publicPreview } from "./public.js"
 import { BrowserSession, permissions } from "./session.js"
 
 type Viewport = { width: number; height: number }
@@ -39,8 +41,11 @@ function initialViewport(source: BrowserSource): Viewport | undefined {
 }
 
 const borrowed = new WeakSet<BrowserContext>()
-async function connect(source: BrowserSource, viewport: Viewport | undefined) {
-  const allows = policy(source.origins ?? ("url" in source ? [site(source.url)] : []))
+async function connect(source: BrowserSource, viewport: Viewport | undefined, preview: boolean) {
+  const publicOrigin = preview && "url" in source ? site(source.url) : undefined
+  const allows = publicOrigin
+    ? publicPreview(publicOrigin)
+    : policy(source.origins ?? ("url" in source ? [site(source.url)] : []))
   if ("url" in source) {
     if (!allows(source.url)) throw new Error("ORIGIN_DENIED")
     const engine = source.engine ?? "chromium"
@@ -61,19 +66,35 @@ async function connect(source: BrowserSource, viewport: Viewport | undefined) {
       await installEngine(engine, engine === "chromium" && !source.headed)
       return launch()
     })
+    let network: Awaited<ReturnType<typeof browserNetwork>> | undefined
+    const dispose = async () => {
+      try {
+        await browser.close()
+      } finally {
+        network?.close()
+      }
+    }
     try {
+      network = await browserNetwork(allows, publicOrigin, engine === "webkit")
+      browser.once("disconnected", network.close)
       const context = await browser.newContext({
+        proxy: network.proxy,
         acceptDownloads: false,
         serviceWorkers: "block",
         ...(viewport ? { viewport } : {}),
       })
-      await restrict(context, allows)
-      const page = await context.newPage()
-      await page.goto(source.url, { waitUntil: "domcontentloaded", timeout: 12000 })
-      if (!readable(page, allows)) throw new Error("ORIGIN_DENIED")
-      return { context, page, allows, tabs: true, owned: true, dispose: () => browser.close() }
-    } catch {
-      await browser.close()
+      const page = await network.open(context, source.url)
+      await waitForReadable(page, allows)
+      return { context, page, allows, tabs: true, owned: true, preview, dispose }
+    } catch (error) {
+      await dispose()
+      if (
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.message === "BROWSER_LOAD_TIMEOUT")
+      )
+        throw new Error("BROWSER_LOAD_TIMEOUT")
+      if (network?.denied() || (error instanceof Error && error.message === "ORIGIN_DENIED"))
+        throw new Error("ORIGIN_DENIED")
       throw new Error("BROWSER_START_FAILED")
     }
   }
@@ -91,6 +112,7 @@ async function connect(source: BrowserSource, viewport: Viewport | undefined) {
     allows,
     tabs: !single,
     owned: false,
+    preview: false,
     dispose: async () => {
       borrowed.delete(context)
     },
@@ -122,11 +144,20 @@ export class BrowserDevice implements Device {
     return unavailable(context, policy(this.source.origins), only)
   }
   async openSession(options: SessionOptions) {
+    return this.open(options, false)
+  }
+  /** Interactive Monitor only. Never return a general session or a tool binding. */
+  async openMonitorPreview(options: SessionOptions) {
+    if (!("url" in this.source) || !this.source.monitor) throw new Error("MONITOR_REQUIRED")
+    const session = await this.open(options, true)
+    return { monitorId: session.monitorId, close: () => session.close() }
+  }
+  private async open(options: SessionOptions, preview: boolean) {
     if (this.active) throw new TargetError("CONTROL_BUSY")
     const grants = permissions(options, !("page" in this.source), "url" in this.source)
     this.active = true
     try {
-      this.link = await connect(this.source, this.viewport)
+      this.link = await connect(this.source, this.viewport, preview)
       const session = new BrowserSession(this.targetId, this.link, grants, () => {
         this.link = undefined
         this.active = false
