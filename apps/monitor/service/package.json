@@ -1,0 +1,9 @@
+{
+  "name": "@reinkit/monitor-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@reinkit/host": "0.0.0"
+  }
+}

@@ -1,0 +1,96 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  objectVersion = 56;
+  objects = {
+    000000000000000000000001 = {
+      isa = PBXProject;
+      buildConfigurationList = 000000000000000000000002;
+      compatibilityVersion = "Xcode 14.0";
+      developmentRegion = en;
+      mainGroup = 000000000000000000000003;
+      targets = (000000000000000000000004,);
+    };
+    000000000000000000000002 = {
+      isa = XCConfigurationList;
+      buildConfigurations = (000000000000000000000005,);
+      defaultConfigurationName = Debug;
+    };
+    000000000000000000000003 = {
+      isa = PBXGroup;
+      children = (000000000000000000000006,000000000000000000000007,00000000000000000000000C,);
+      sourceTree = "<group>";
+    };
+    000000000000000000000004 = {
+      isa = PBXNativeTarget;
+      name = ReinKit;
+      productName = ReinKit;
+      productType = "com.apple.product-type.bundle.ui-testing";
+      productReference = 000000000000000000000007;
+      buildConfigurationList = 000000000000000000000008;
+      buildPhases = (000000000000000000000009,);
+    };
+    000000000000000000000005 = {
+      isa = XCBuildConfiguration;
+      name = Debug;
+      buildSettings = {
+        SDKROOT = iphoneos;
+        ALWAYS_SEARCH_USER_PATHS = NO;
+        IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+        SWIFT_VERSION = 5.0;
+        CLANG_ENABLE_OBJC_ARC = YES;
+        GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+        SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+        DEBUG_INFORMATION_FORMAT = dwarf;
+      };
+    };
+    000000000000000000000006 = {
+      isa = PBXFileReference;
+      path = native/Observer.swift;
+      lastKnownFileType = sourcecode.swift;
+      sourceTree = "<group>";
+    };
+    000000000000000000000007 = {
+      isa = PBXFileReference;
+      path = ReinKit.xctest;
+      explicitFileType = wrapper.cfbundle;
+      sourceTree = BUILT_PRODUCTS_DIR;
+    };
+    000000000000000000000008 = {
+      isa = XCConfigurationList;
+      buildConfigurations = (00000000000000000000000A,);
+      defaultConfigurationName = Debug;
+    };
+    000000000000000000000009 = {
+      isa = PBXSourcesBuildPhase;
+      files = (00000000000000000000000B,00000000000000000000000D,);
+    };
+    00000000000000000000000A = {
+      isa = XCBuildConfiguration;
+      name = Debug;
+      buildSettings = {
+        PRODUCT_BUNDLE_IDENTIFIER = dev.reinkit.observer;
+        SWIFT_OBJC_BRIDGING_HEADER = native/Snapshot.h;
+        GENERATE_INFOPLIST_FILE = YES;
+        PRODUCT_NAME = ReinKit;
+        SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+        CODE_SIGN_STYLE = Automatic;
+      };
+    };
+    00000000000000000000000C = {
+      isa = PBXFileReference;
+      path = native/Encoder.m;
+      lastKnownFileType = sourcecode.c.objc;
+      sourceTree = "<group>";
+    };
+    00000000000000000000000D = {
+      isa = PBXBuildFile;
+      fileRef = 00000000000000000000000C;
+    };
+    00000000000000000000000B = {
+      isa = PBXBuildFile;
+      fileRef = 000000000000000000000006;
+    };
+  };
+  rootObject = 000000000000000000000001;
+}

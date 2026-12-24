@@ -1,0 +1,17 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "packages/host"
+    },
+    {
+      "path": "packages/agent"
+    },
+    {
+      "path": "apps/monitor/service"
+    }
+  ]
+}

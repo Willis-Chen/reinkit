@@ -1,0 +1,32 @@
+{
+  "name": "@reinkit/host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@reinkit/protocol": "0.0.0",
+    "@yume-chan/adb": "2.6.4",
+    "@yume-chan/stream-extra": "2.6.1",
+    "pngjs": "7.0.0",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pngjs": "6.0.5",
+    "@types/ws": "8.18.2"
+  },
+  "peerDependencies": {
+    "playwright-core": "^1.64.0"
+  },
+  "peerDependenciesMeta": {
+    "playwright-core": {
+      "optional": true
+    }
+  }
+}

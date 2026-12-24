@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "packages/**",
+      "harmony/**",
+      "web/**",
+      "apps/**",
+      "ios/**",
+      "!!ios/build",
+      "tools/**",
+      "protocol/**",
+      "docs/contracts.ts",
+      "*.json",
+      "!!**/dist",
+      "!!apps/**/build",
+      "!!package-lock.json",
+      "!!**/node_modules"
+    ]
+  },
+  "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 100 },
+  "javascript": { "formatter": { "semicolons": "asNeeded" } },
+  "linter": { "enabled": true, "rules": { "recommended": true } }
+}

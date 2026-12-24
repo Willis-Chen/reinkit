@@ -1,0 +1,9 @@
+{
+  "observe": { "surfaceId": "main", "include": [], "streamId": "live-1" },
+  "tap": { "type": "tap", "target": { "x": 100, "y": 200 } },
+  "invalid": [
+    { "type": "tap", "target": { "ref": "old" } },
+    { "type": "typeText", "text": "test" },
+    { "type": "input.power", "version": "1", "params": {} }
+  ]
+}

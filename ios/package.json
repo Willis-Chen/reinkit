@@ -1,0 +1,20 @@
+{
+  "name": "@reinkit/ios",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "src",
+    "native/Display.m",
+    "native/Encoder.h",
+    "native/Encoder.m",
+    "native/Observer.swift",
+    "native/Snapshot.h",
+    "ReinKit.xcodeproj/project.pbxproj",
+    "ReinKit.xcodeproj/xcshareddata/xcschemes/ReinKit.xcscheme"
+  ],
+  "dependencies": {
+    "@reinkit/protocol": "0.0.0",
+    "ws": "8.23.3"
+  }
+}

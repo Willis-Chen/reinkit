@@ -1,0 +1,520 @@
+{
+  "snapshotTicket": {
+    "blobId": "pic",
+    "mimeType": "image/png",
+    "transport": "ws",
+    "length": 3,
+    "token": "example",
+    "expiresInMs": 5000
+  },
+  "actionSequences": [
+    ["rk.seq.1", 1],
+    ["rk.seq.4097", 4097],
+    ["rk.seq.9007199254740991", 9007199254740991],
+    ["rk.seq.9007199254740992", null],
+    ["rk.seq.01", null],
+    ["rk.seq.0", null],
+    ["rk.seq.+1", null],
+    ["rk.seq.1.0", null],
+    ["a7", null]
+  ],
+  "playbackSources": [
+    { "capability": "audio.playback", "sourceId": "all" },
+    { "capability": "audio.playback", "sourceId": "uid:10123" }
+  ],
+  "calls": {
+    "android.invoke": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "operation": "device.state",
+        "params": { "include": ["sim"] }
+      },
+      { "startedAtMs": 100, "finishedAtMs": 102, "errors": { "sim": "COMPANION_UNAVAILABLE" } }
+    ],
+    "media.configure": [
+      { "runtimeId": "r1", "sessionId": "s1", "streamId": "v1", "options": { "bitrate": 4000000 } },
+      { "ok": true }
+    ],
+    "hello": [
+      {
+        "targetId": "lab-01",
+        "versions": ["0.1"],
+        "mediaFormats": ["video/avc", "audio/mp4a-latm"]
+      },
+      {
+        "targetId": "lab-01",
+        "runtimeId": "r1",
+        "version": "0.1",
+        "mediaFormats": ["video/avc", "audio/mp4a-latm"],
+        "maxMessageBytes": 1048576
+      }
+    ],
+    "session.open": [
+      {
+        "runtimeId": "r1",
+        "permissions": ["display.stream", "control"],
+        "required": ["input.touch"]
+      },
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "targetId": "lab-01",
+        "surfaces": [
+          {
+            "surfaceId": "main",
+            "geometryVersion": 4
+          }
+        ],
+        "capabilities": {
+          "input.touch": {
+            "state": "ready"
+          }
+        },
+        "leaseMs": 15000,
+        "resumeToken": "fixture"
+      }
+    ],
+    "session.describe": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1"
+      },
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "targetId": "lab-01",
+        "surfaces": [
+          {
+            "surfaceId": "main",
+            "geometryVersion": 4
+          }
+        ],
+        "capabilities": {
+          "input.touch": {
+            "state": "ready"
+          }
+        }
+      }
+    ],
+    "session.renew": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1"
+      },
+      {
+        "leaseMs": 15000
+      }
+    ],
+    "session.resume": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "resumeToken": "fixture"
+      },
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "targetId": "lab-01",
+        "surfaces": [
+          {
+            "surfaceId": "main",
+            "geometryVersion": 4
+          }
+        ],
+        "capabilities": {
+          "input.touch": {
+            "state": "ready"
+          }
+        },
+        "leaseMs": 15000,
+        "resumeToken": "fixture"
+      }
+    ],
+    "session.close": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1"
+      },
+      {
+        "ok": true
+      }
+    ],
+    "control.acquire": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1"
+      },
+      {
+        "controlEpoch": 4
+      }
+    ],
+    "control.release": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "controlEpoch": 4
+      },
+      {
+        "ok": true
+      }
+    ],
+    "observe": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "surfaceId": "main",
+        "include": ["image", "nodes", "editor"],
+        "maxImageBytes": 10000
+      },
+      {
+        "surfaceId": "main",
+        "geometryVersion": 4,
+        "observationId": "o41",
+        "editorId": "focused-1",
+        "image": { "blobId": "pic", "mimeType": "image/png" },
+        "width": 720,
+        "height": 1600
+      }
+    ],
+    "act": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "observationId": "o41",
+        "action": {
+          "type": "tap",
+          "target": {
+            "ref": "n7"
+          }
+        },
+        "controlEpoch": 4
+      },
+      {
+        "actionId": "a7",
+        "status": "accepted"
+      }
+    ],
+    "wait": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "timeoutMs": 2000
+      },
+      {
+        "actionId": "a7",
+        "status": "accepted"
+      }
+    ],
+    "cancel": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7"
+      },
+      {
+        "actionId": "a7",
+        "status": "cancelled"
+      }
+    ],
+    "events.subscribe": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "types": [
+          "action.changed",
+          "ui.changed",
+          "device.changed",
+          "transfer.changed",
+          "app.changed",
+          "diagnostics.changed"
+        ]
+      },
+      {
+        "seq": 0,
+        "snapshot": {
+          "runtimeId": "r1",
+          "sessionId": "s1",
+          "targetId": "lab-01",
+          "surfaces": [
+            {
+              "surfaceId": "main",
+              "geometryVersion": 4
+            }
+          ],
+          "capabilities": {
+            "input.touch": {
+              "state": "ready"
+            }
+          }
+        },
+        "window": 256
+      }
+    ],
+    "events.ack": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "seq": 1
+      },
+      {
+        "ok": true
+      }
+    ],
+    "media.open": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "capability": "display.stream",
+        "surfaceId": "main"
+      },
+      {
+        "streamId": "v7",
+        "clockDomain": "device.monotonic",
+        "format": {
+          "kind": "video",
+          "codec": "avc1",
+          "bitstream": "annexb",
+          "width": 720,
+          "height": 1600,
+          "surfaceId": "main",
+          "geometryVersion": 4
+        },
+        "token": "example",
+        "expiresInMs": 5000
+      }
+    ],
+    "media.close": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "streamId": "v7"
+      },
+      {
+        "ok": true
+      }
+    ],
+    "media.requestKeyframe": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "streamId": "v7"
+      },
+      {
+        "ok": true
+      }
+    ],
+    "blob.open": [
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "blobId": "pic"
+      },
+      {
+        "token": "example",
+        "expiresInMs": 5000,
+        "blobId": "pic",
+        "length": 3,
+        "mimeType": "image/png"
+      }
+    ]
+  },
+  "bad": [
+    [
+      "android.invoke",
+      { "runtimeId": "r1", "sessionId": "s1", "operation": "device.info", "params": [] }
+    ],
+    [
+      "media.configure",
+      { "runtimeId": "r1", "sessionId": "s1", "streamId": "v1", "options": false }
+    ],
+    [
+      "media.open",
+      { "runtimeId": "r1", "sessionId": "s1", "capability": "audio.microphone", "options": "pcm" }
+    ],
+    [
+      "hello",
+      {
+        "targetId": "lab-01",
+        "versions": [1],
+        "mediaFormats": ["video/avc", "audio/mp4a-latm"]
+      }
+    ],
+    [
+      "session.open",
+      {
+        "runtimeId": "r1",
+        "permissions": ["admin"],
+        "required": ["input.touch"]
+      }
+    ],
+    [
+      "session.describe",
+      {
+        "sessionId": "s1"
+      }
+    ],
+    [
+      "session.resume",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1"
+      }
+    ],
+    [
+      "act",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "observationId": "o41",
+        "action": {
+          "type": "tap",
+          "target": {
+            "ref": "n7"
+          }
+        },
+        "controlEpoch": 0
+      }
+    ],
+    [
+      "act",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "observationId": "o41",
+        "action": {
+          "type": "tap",
+          "target": {
+            "ref": "n",
+            "x": 1,
+            "y": 2
+          }
+        },
+        "controlEpoch": 4
+      }
+    ],
+    [
+      "act",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "observationId": "o41",
+        "action": {
+          "type": "tap",
+          "target": {
+            "x": 2.1,
+            "y": 0
+          }
+        },
+        "controlEpoch": 4
+      }
+    ],
+    [
+      "act",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "observationId": "o41",
+        "action": {
+          "type": "tap",
+          "target": {
+            "ref": "n7"
+          }
+        },
+        "controlEpoch": 4,
+        "expect": {
+          "type": "unrecognized",
+          "role": "button"
+        }
+      }
+    ],
+    [
+      "act",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "observationId": "o41",
+        "action": {
+          "type": "shell"
+        },
+        "controlEpoch": 4
+      }
+    ],
+    [
+      "wait",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "actionId": "a7",
+        "timeoutMs": "0"
+      }
+    ],
+    [
+      "events.ack",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "seq": 9007199254740992
+      }
+    ],
+    [
+      "media.open",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "capability": "audio.playback"
+      }
+    ],
+    [
+      "media.open",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "capability": "audio.microphone",
+        "sourceId": "*"
+      }
+    ],
+    [
+      "control.release",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1"
+      }
+    ],
+    [
+      "blob.open",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "blobId": ""
+      }
+    ]
+  ],
+  "invalid": [
+    ["{", -32700],
+    ["[]", -32600],
+    ["{\"jsonrpc\":\"2.0\",\"method\":\"act\",\"params\":{}}", -32600],
+    ["{\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"constructor\",\"params\":{}}", -32601]
+  ],
+  "event": {
+    "jsonrpc": "2.0",
+    "method": "event",
+    "params": {
+      "runtimeId": "r1",
+      "sessionId": "s1",
+      "type": "action.changed",
+      "seq": 1,
+      "data": {
+        "actionId": "a7",
+        "status": "accepted"
+      }
+    }
+  }
+}

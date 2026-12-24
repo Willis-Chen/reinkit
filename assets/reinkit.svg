@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="ReinKit">
+  <defs>
+    <linearGradient id="case" x2=".4" y2="1">
+      <stop stop-color="#B3A2FF"/>
+      <stop offset=".48" stop-color="#8067FA"/>
+      <stop offset="1" stop-color="#5037CF"/>
+    </linearGradient>
+    <linearGradient id="shell" x2=".22" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".6" stop-color="#F6F8FF"/>
+      <stop offset="1" stop-color="#D8D8FF"/>
+    </linearGradient>
+    <linearGradient id="screen" x2=".3" y2="1">
+      <stop stop-color="#363461"/>
+      <stop offset="1" stop-color="#141434"/>
+    </linearGradient>
+    <linearGradient id="eyes" x2="0" y2="1">
+      <stop stop-color="#CAFFF6"/>
+      <stop offset="1" stop-color="#62F5D3"/>
+    </linearGradient>
+    <path id="tile" d="M374 100H650C756 100 808 111 861 163S924 268 924 374V650C924 756 913 808 861 861S756 924 650 924H374C268 924 216 913 163 861S100 756 100 650V374C100 268 111 216 163 163S268 100 374 100Z"/>
+    <path id="head" d="M206 563Q206 497 237 440L241 265Q242 213 285 231L443 312Q512 302 581 312L739 231Q782 213 783 265L787 440Q818 497 818 563V587C818 723 726 788 512 788S206 723 206 587Z"/>
+  </defs>
+  <use href="#tile" y="12" fill="#201B54" opacity=".2"/>
+  <use href="#tile" fill="url(#case)" stroke="#6F5BE4" stroke-width="3"/>
+  <use href="#head" y="20" fill="#302393" opacity=".34"/>
+  <use href="#head" y="9" fill="#B4AEF9"/>
+  <use href="#head" fill="url(#shell)"/>
+  <path fill="#AD9DFF" d="M294 392L295 311Q295 294 311 303L380 339Q328 357 294 392ZM730 392L729 311Q729 294 713 303L644 339Q696 357 730 392Z"/>
+  <rect x="263" y="412" width="498" height="304" rx="147" fill="url(#screen)"/>
+  <path fill="url(#eyes)" d="M409 501Q441 501 441 535V591Q441 625 409 625Q377 625 377 591V535Q377 501 409 501ZM615 501Q647 501 647 535V591Q647 625 615 625Q583 625 583 591V535Q583 501 615 501Z"/>
+  <path fill="#FAF9FF" d="M490 573Q482 561 497 561H527Q542 561 534 573L520 589Q512 598 504 589Z"/>
+</svg>

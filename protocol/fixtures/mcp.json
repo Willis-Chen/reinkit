@@ -1,0 +1,84 @@
+{
+  "control": ["device", "describe", "observe", "act", "wait", "cancel"],
+  "app": ["list", "current", "status", "wait", "launch", "stop", "restart"],
+  "iosApp": { "op": "launch", "appId": "dev.reinkit.inputfixture" },
+  "edit": ["typeText", "replaceText", "clearText", "submit"],
+  "view": ["device", "describe", "observe", "wait"],
+  "actions": {
+    "android": [
+      "activate",
+      "tap",
+      "swipe",
+      "doubleTap",
+      "longPress",
+      "drag",
+      "home",
+      "back",
+      "recents",
+      "scroll",
+      "pressKey",
+      "hideKeyboard",
+      "pinch",
+      "scrollTo"
+    ],
+    "ios": [
+      "activate",
+      "tap",
+      "swipe",
+      "doubleTap",
+      "longPress",
+      "drag",
+      "home",
+      "recents",
+      "scroll",
+      "scrollTo"
+    ],
+    "harmony": ["activate", "tap", "swipe"]
+  },
+  "observe": {
+    "surfaceId": "main",
+    "include": ["nodes", "image"],
+    "filter": { "name": "ReinKit button", "role": "button" }
+  },
+  "rotation": { "op": "setRotation", "rotation": 90 },
+  "scroll": { "type": "scroll", "direction": "forward" },
+  "sequence": {
+    "type": "keyboard.sequence",
+    "version": "1",
+    "params": { "keys": ["Space", "Space", "Backspace"] }
+  },
+  "stopped": {
+    "actionId": "rk.seq.1",
+    "status": "unknown",
+    "code": "CHECK_RECEIPT",
+    "injected": true,
+    "completedKeys": 1
+  },
+  "verify": {
+    "actionId": "rk.seq.1",
+    "observationId": "o1",
+    "action": { "type": "tap", "target": { "x": 20, "y": 40 } },
+    "verify": true
+  },
+  "verifyWait": {
+    "actionId": "rk.seq.1",
+    "observationId": "o1",
+    "action": { "type": "tap", "target": { "x": 20, "y": 40 } },
+    "verify": { "timeoutMs": 2000 },
+    "readBack": true
+  },
+  "reject": [
+    { "name": "device", "args": { "op": "deploy" }, "code": "INVALID_ARGUMENT" },
+    {
+      "name": "device",
+      "args": { "op": "connect", "targetId": "not-shared" },
+      "code": "TARGET_NOT_SHARED"
+    },
+    { "name": "observe", "args": { "include": ["image", "image"] }, "code": "INVALID_ARGUMENT" },
+    {
+      "name": "wait",
+      "args": { "until": { "focused": true }, "actionId": "old" },
+      "code": "INVALID_ARGUMENT"
+    }
+  ]
+}

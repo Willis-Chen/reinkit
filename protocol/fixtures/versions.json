@@ -1,0 +1,6 @@
+[
+  { "offered": ["0.1"], "expected": "0.1" },
+  { "offered": ["0.2", "0.1"], "expected": "0.1" },
+  { "offered": ["0.10"], "expected": null },
+  { "offered": [], "expected": null }
+]

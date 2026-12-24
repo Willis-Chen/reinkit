@@ -1,0 +1,28 @@
+{
+  "name": "reinkit",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/monitor/service",
+    "ios"
+  ],
+  "engines": {
+    "node": ">=22",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "fmt": "biome check --write .",
+    "lint": "biome check --error-on-warnings . && npm run architecture && tsc -b && tsc --noEmit --strict --target es2022 --module nodenext docs/contracts.ts",
+    "architecture": "node --test tools/architecture.test.mjs",
+    "test": "npm run build && node --test packages/*/test/*.test.mjs apps/monitor/service/test/*.test.mjs",
+    "check": "npm run lint && npm test",
+    "clean": "tsc -b --clean"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.3.11",
+    "playwright-core": "1.64.0",
+    "typescript": "5.9.3"
+  }
+}

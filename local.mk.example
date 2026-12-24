@@ -1,0 +1,5 @@
+# Copy this file to local.mk only when the shell defaults are unsuitable.
+# Set both JDK and Android paths to locally installed toolchains.
+# export JAVA_HOME := /path/to/jdk-17
+# export ANDROID_HOME := /path/to/android-sdk
+# export ANDROID_SDK_ROOT := $(ANDROID_HOME)

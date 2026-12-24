@@ -1,0 +1,19 @@
+[versions]
+minSdk = "26"
+compileSdk = "37"
+targetSdk = "37"
+agp = "9.5.3"
+kotlin = "2.5.0"
+
+[libraries]
+jcodec = { module = "org.jcodec:jcodec", version = "0.2.5" }
+websocket = { module = "org.java-websocket:Java-WebSocket", version = "1.6.1" }
+slf4jNop = { module = "org.slf4j:slf4j-nop", version = "2.0.20" }
+ktlint = { module = "com.pinterest.ktlint:ktlint-cli", version = "1.8.0" }
+json = { module = "org.json:json", version = "20261213" }
+gson = { module = "com.google.code.gson:gson", version = "2.15.0" }
+
+[plugins]
+application = { id = "com.android.application", version.ref = "agp" }
+library = { id = "com.android.library", version.ref = "agp" }
+kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

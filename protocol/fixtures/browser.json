@@ -1,0 +1,43 @@
+{
+  "valid": [
+    { "type": "activate", "target": { "ref": "n1" } },
+    { "type": "browser.navigate", "version": "1", "params": { "url": "https://shop.test/" } },
+    { "type": "browser.fill", "version": "1", "params": { "ref": "n1", "value": "demo" } },
+    { "type": "browser.selectOption", "version": "1", "params": { "ref": "n1", "value": "l" } },
+    {
+      "type": "browser.selectOption",
+      "version": "1",
+      "params": { "ref": "n1", "optionRef": "n1.o2" }
+    },
+    { "type": "pointer.scroll", "version": "1", "params": { "deltaX": 0, "deltaY": 300 } },
+    {
+      "type": "pointer.scroll",
+      "version": "1",
+      "params": { "ref": "n1", "deltaX": 0, "deltaY": 100 }
+    },
+    { "type": "pointer.doubleClick", "version": "1", "params": { "ref": "n1" } },
+    { "type": "browser.selectTab", "version": "1", "params": { "surfaceId": "tab2" } }
+  ],
+  "invalid": [
+    { "type": "browser.navigate", "version": "2", "params": { "url": "https://shop.test/" } },
+    { "type": "browser.navigate", "version": "1", "params": {} },
+    { "type": "browser.fill", "version": "1", "params": { "value": "demo" } },
+    { "type": "browser.selectOption", "version": "1", "params": { "ref": "n1" } },
+    {
+      "type": "browser.selectOption",
+      "version": "1",
+      "params": { "ref": "n1", "optionRef": "n1.o2", "value": "l" }
+    },
+    { "type": "browser.selectOption", "version": "1", "params": { "ref": "n1", "optionRef": "" } },
+    { "type": "browser.evaluate", "version": "1", "params": { "script": "1" } },
+    { "type": "keyboard.press", "version": "1", "params": { "key": "Control+L" } },
+    { "type": "pointer.scroll", "version": "1", "params": { "deltaX": 0, "deltaY": 10001 } },
+    {
+      "type": "pointer.scroll",
+      "version": "1",
+      "params": { "ref": "", "deltaX": 0, "deltaY": 100 }
+    },
+    { "type": "pointer.doubleClick", "version": "1", "params": {} },
+    { "type": "browser.reload", "version": "1", "params": { "force": true } }
+  ]
+}

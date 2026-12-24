@@ -1,0 +1,6 @@
+{
+  "power": { "type": "input.power", "version": "1", "params": {} },
+  "back": { "type": "input.back", "version": "1", "params": {} },
+  "home": { "type": "input.home", "version": "1", "params": {} },
+  "recents": { "type": "input.recents", "version": "1", "params": {} }
+}

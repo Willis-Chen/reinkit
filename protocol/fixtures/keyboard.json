@@ -1,0 +1,6 @@
+{
+  "pressBackspace": { "type": "keyboard.press", "version": "1", "params": { "key": "Backspace" } },
+  "pressEnter": { "type": "keyboard.press", "version": "1", "params": { "key": "Enter" } },
+  "backspace": { "type": "input.deleteBackward", "version": "1", "params": {} },
+  "enter": { "type": "input.submit", "version": "1", "params": {} }
+}
