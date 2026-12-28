@@ -46,6 +46,8 @@ const frame = z.object({ streamId: id, frameSeq: positive.max(0xffffffff) })
 const observation = surface.extend({
   observationId: id,
   editorId: id.optional(),
+  imeConnectionId: id.optional(),
+  compact: z.boolean().optional(),
   truncated: z.boolean().optional(),
   width: positive,
   height: positive,
@@ -180,7 +182,8 @@ const methods = {
   observe: [
     bound.extend({
       surfaceId: id,
-      include: z.array(z.enum(["image", "nodes", "editor"])).optional(),
+      include: z.array(z.enum(["image", "nodes", "editor", "ime"])).optional(),
+      compact: z.boolean().optional(),
       streamId: id.optional(),
       maxImageBytes: positive.optional(),
     }),

@@ -49,6 +49,15 @@ for (const [method, [params, result]] of Object.entries(calls)) {
     )
   })
 }
+test("optional IME observations distinguish connections from numeric window IDs", () => {
+  const { imeConnectionId, ...plain } = calls.observe[1]
+  const decode = (result) =>
+    decodeServerMessage(JSON.stringify({ ...envelope, result }), () => "observe").result
+  assert.equal(typeof imeConnectionId, "string")
+  assert.deepEqual(decode(plain), plain)
+  for (const invalid of ["", 12, null])
+    assert.throws(() => decode({ ...plain, imeConnectionId: invalid }))
+})
 test("optional observation rotation is a quarter turn on the wire", () => {
   const sample = calls.observe[1]
   const decode = (result) =>

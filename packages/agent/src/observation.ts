@@ -5,6 +5,23 @@ import { check, type Input, record } from "./arguments.js"
 type Observation = Awaited<ReturnType<DeviceSession["observe"]>>
 type Nodes = NonNullable<Observation["nodes"]>
 
+// Android AccessibilityWindowInfo types. Count windows, not packages. Don't
+// infer an overlay or obstruction from layer order (e.g. the status bar).
+export function windowSummary(windows: { type: number; ime: boolean; active: boolean }[]) {
+  const kind = (w: (typeof windows)[number]) =>
+    w.ime ? "keyboard" : w.type === 1 ? "application" : w.type === 3 ? "system" : "other"
+  const counts = { application: 0, system: 0, keyboard: 0, other: 0 }
+  for (const w of windows) counts[kind(w)]++
+  const active = windows.filter((w) => w.active)
+  return {
+    application: counts.application,
+    system: counts.system,
+    ...(counts.other ? { other: counts.other } : {}),
+    ...(active.length === 1 && active[0] ? { active: kind(active[0]) } : {}),
+    keyboardVisible: counts.keyboard > 0,
+  }
+}
+
 function commonRole(role: string) {
   const value = role.toLowerCase()
   switch (value) {
@@ -27,6 +44,7 @@ export function project(
   nodes: Observation["nodes"],
   controlDetails: boolean,
   filter?: Record<string, unknown>,
+  gone = false,
 ) {
   const hints = uiActionHints(nodes)
   const safe: Nodes =
@@ -62,6 +80,7 @@ export function project(
           clickable,
           longClickable,
           text,
+          description,
           editable,
           focused,
           checked,
@@ -81,11 +100,16 @@ export function project(
             ? { commonRole: commonRole(role) }
             : {}),
           name,
-          ...(controlDetails && typeof longClickable === "boolean" ? { longClickable } : {}),
+          ...((controlDetails || filter?.longClickable !== undefined) &&
+          typeof longClickable === "boolean"
+            ? { longClickable }
+            : {}),
           ...(controlDetails &&
           editable === false &&
-          (clickable === true || longClickable === true) &&
-          typeof text === "string"
+          typeof text === "string" &&
+          (clickable === true ||
+            longClickable === true ||
+            (role === "text" && !!description && name === description && !!text && text !== name))
             ? { text }
             : {}),
           ...(hints.has(ref) ? { hint: hints.get(ref) } : {}),
@@ -103,10 +127,11 @@ export function project(
       ) ?? []
 
   const scope = filter?.within
-  // Match ancestor IDs without adding those fields to the returned children.
-  const parents: Nodes =
-    record(scope) && scope.id !== undefined && !controlDetails ? project(nodes, true) : safe
-  return matchNodes(safe, filter, true, parents)
+  // Inspect ancestor IDs and sibling window identity without returning extra fields.
+  const detail =
+    (record(scope) && scope.id !== undefined) || !!filter?.sibling || !!filter?.containing
+  const parents: Nodes = detail && !controlDetails ? project(nodes, true) : safe
+  return matchNodes(safe, filter, true, parents, gone)
 }
 
 export function matchNodes(
@@ -114,17 +139,48 @@ export function matchNodes(
   filter: Input | undefined,
   aliases: boolean,
   parents = safe,
+  gone = false,
 ) {
   if (!filter) return safe
-  const { within, ...target } = filter
+  const { within, sibling, containing, ...target } = filter
+  const relation = sibling ?? containing
   const matches = (n: Nodes[number], fields: Input) =>
     Object.entries(fields).every(
       ([key, want]) =>
         n[key] === want || (aliases && key === "role" && n.role && commonRole(n.role) === want),
     )
   const candidates = safe.filter((node) => matches(node, target))
-  if (!record(within)) return candidates
+  if (!record(within) && !record(relation)) return candidates
   const byRef = new Map(parents.map((n) => [n.ref, n]))
+  if (record(relation)) {
+    // A missing row is not evidence that its button disappeared.
+    const peers = parents.filter((n) => matches(n, relation))
+    check(peers.length <= 1, "AMBIGUOUS_TARGET")
+    const anchor = peers[0]
+    if (!anchor && !gone) return []
+    check(anchor, "TARGET_NOT_FOUND")
+    check(byRef.size === parents.length && typeof anchor.parent === "string", "INCOMPLETE_TREE")
+    const row = byRef.get(anchor.parent)
+    check(row && row.windowId === anchor.windowId, "INCOMPLETE_TREE")
+    const seen = new Set([anchor.ref])
+    let ancestor: Nodes[number] | undefined = row
+    while (ancestor) {
+      check(!seen.has(ancestor.ref) && ancestor.windowId === anchor.windowId, "INCOMPLETE_TREE")
+      seen.add(ancestor.ref)
+      ancestor = typeof ancestor.parent === "string" ? byRef.get(ancestor.parent) : undefined
+    }
+    if (containing) {
+      seen.delete(anchor.ref)
+      return candidates.filter((n) => seen.has(n.ref))
+    }
+    return candidates.filter(
+      (n) =>
+        n.ref !== anchor.ref &&
+        n.parent === anchor.parent &&
+        byRef.get(n.ref)?.windowId === anchor.windowId,
+    )
+  }
+  if (!record(within)) return candidates
   if (byRef.size !== parents.length) return []
   return candidates.filter((node) => {
     // Only follow the public parent chain in this observation. No position fallback.
@@ -211,6 +267,7 @@ export function treeSummary(view: Observation, compareEditor = false, scope?: In
     typeof value === "string" ? createHash("sha256").update(value).digest("hex") : undefined
   return {
     signature,
+    compact: view.compact,
     local,
     editor,
     count: safe.length,

@@ -304,9 +304,10 @@ private object Params {
             "control.release" to { fields("controlEpoch") && number("controlEpoch", 1) },
             "observe" to
                 {
-                    fields("surfaceId", "include", "maxImageBytes") &&
+                    fields("surfaceId", "include", "maxImageBytes", "compact") &&
                         id("surfaceId") &&
-                        (!has("include") || list("include", setOf("image", "nodes", "editor"))) &&
+                        (!has("compact") || (get("compact").isJsonPrimitive && getAsJsonPrimitive("compact").isBoolean)) &&
+                        (!has("include") || list("include", setOf("image", "nodes", "editor", "ime"))) &&
                         (!has("maxImageBytes") || number("maxImageBytes", 1))
                 },
             "act" to

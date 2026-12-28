@@ -320,7 +320,7 @@ internal class Sessions(
                     obj(
                         "state" to "ready",
                         "actions" to edits,
-                        "constraints" to mapOf("editorObservation" to true, "directKeyboard" to true),
+                        "constraints" to mapOf("editorObservation" to true, "directKeyboard" to true, "imeObservation" to true),
                     ),
                 )
             }
@@ -514,6 +514,11 @@ internal class Sessions(
                             )?.map { it.asString } ?: if ("ui.observe" in lease.permissions) listOf("nodes") else emptyList()
                     if ("image" in include) lease.requirePermission("display.snapshot")
                     if ("nodes" in include) lease.requirePermission("ui.observe")
+                    if ("ime" in include) {
+                        lease.requirePermission("input.text")
+                        if (surface.id != "main") throw Rejection("UNSUPPORTED_DISPLAY")
+                        if ("nodes" !in include) throw Rejection("INVALID_ARGUMENT")
+                    }
                     val before = now
                     val editorId =
                         if ("editor" in include) {
@@ -523,7 +528,12 @@ internal class Sessions(
                         } else {
                             null
                         }
-                    val tree = if ("nodes" in include) ui.invoke("ui.tree", obj("surfaceId" to surface.id)) else null
+                    val connection = if ("ime" in include) ui.currentIme() else null
+                    if (p.has("compact") && "nodes" !in include) throw Rejection("INVALID_ARGUMENT")
+                    val query = obj("surfaceId" to surface.id)
+                    if (p.has("compact")) query.add("compact", p["compact"])
+                    val tree = if ("nodes" in include) ui.invoke("ui.tree", query) else null
+                    if (tree?.get("code")?.asString == "UNSUPPORTED_TREE_MODE") throw Rejection("UNSUPPORTED_TREE_MODE")
                     val image =
                         if ("image" in include) {
                             screenshots.capture(surface, p["maxImageBytes"]?.asLong ?: Long.MAX_VALUE)
@@ -531,8 +541,24 @@ internal class Sessions(
                             null
                         }
                     val nodes = tree?.getAsJsonArray("nodes")
+                    val ime =
+                        if (connection != null && nodes != null) {
+                            try {
+                                ui.observeIme(nodes, connection)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else {
+                            null
+                        }
                     val view =
-                        Viewpoint(surface, before, nodes?.map { it.asJsonObject.text("ref") }?.toSet() ?: emptySet(), editorId = editorId)
+                        Viewpoint(
+                            surface,
+                            before,
+                            nodes?.map { it.asJsonObject.text("ref") }?.toSet() ?: emptySet(),
+                            editorId = editorId,
+                            ime = ime,
+                        )
                     synchronized(gate) {
                         val owner = current(id)
                         if (image != null) {
@@ -549,7 +575,9 @@ internal class Sessions(
                         if (image != null) add("image", obj("blobId" to image.id, "mimeType" to "image/png"))
                         addProperty("observationId", view.id)
                         if (editorId != null) addProperty("editorId", editorId)
+                        if (ime != null) addProperty("imeConnectionId", ime.id)
                         if (tree != null) {
+                            if (tree.has("compact")) add("compact", tree["compact"])
                             add("nodes", nodes ?: JsonArray())
                             addProperty("truncated", tree["truncated"]?.asBoolean ?: true)
                         }

@@ -116,6 +116,63 @@ try {
   }, "simultaneous App and Shell services")
   await ui.wait(button, { backend: "app", timeoutMs: 4000 })
   await ui.stable({ quietMs: 200 })
+  // An ordinary editor deliberately marked NO_HIDE_DESCENDANTS can only be
+  // recovered before traversal. Filtering returned rows cannot add this node.
+  shell(
+    "am",
+    "start",
+    "-W",
+    "-f",
+    "0x10008000",
+    "-n",
+    `${pkg}/.ui.UiFixtureActivity`,
+    "--es",
+    "editor",
+    "unlisted",
+  )
+  for (const backend of ["app", "shell"]) {
+    await ui.wait(button, { backend })
+    await ui.wait(editor, { backend, gone: true, compact: true })
+    const expanded = await ui.stable({ backend, compact: false, quietMs: 200 })
+    assert(expanded.some((n) => n.description === editor.description))
+    const refs = new Set(expanded.map((n) => n.ref))
+    assert(expanded.every((n) => !n.parent || refs.has(n.parent)))
+    // Exercise back-to-back reads. Late Android prefetch results must not leak
+    // across the mode switch, even when the screen never changes.
+    for (let i = 0; i < 10; i++) {
+      assert((await ui.find(editor, { backend, compact: false }))?.editable)
+      assert.equal(await ui.find(editor, { backend }), undefined)
+    }
+    const original = await ui.tree({ backend })
+    const full = await ui.tree({ backend, compact: false })
+    assert(full.nodes.length > original.nodes.length)
+    assert(!full.truncated)
+    const delta = await ui.changes(
+      full.nodes.map((n) => n.ref),
+      { backend, compact: false },
+    )
+    assert.deepEqual(delta.added, [])
+    assert.deepEqual(delta.removed, [])
+    assert.deepEqual((await ui.tree({ backend, compact: true })).nodes, original.nodes)
+  }
+  const extra = await client.request("observe", {
+    ...binding,
+    surfaceId: "main",
+    include: ["nodes"],
+    compact: false,
+  })
+  const target = extra.nodes.find((n) => n.description === button.description)
+  assert(target && extra.compact === false)
+  const clicks = Number(counters().click)
+  await dispatch(AndroidUi.action(extra, target.ref, "activate"), extra)
+  await until(() => Number(counters().click) === clicks + 1, "expanded ref")
+  assert(!(await observe()).nodes.some((n) => n.description === editor.description))
+  console.log(
+    "Android native compact mode, expanded editor, delta, ref action and restoration passed",
+  )
+  shell("am", "start", "-W", "-f", "0x10008000", "-n", `${pkg}/.ui.UiFixtureActivity`)
+  await ui.wait(editor)
+  await ui.stable({ quietMs: 200 })
   for (const backend of ["app", "shell"]) {
     const node = await ui.find(button, { backend })
     assert(node?.clickable)
@@ -136,9 +193,26 @@ try {
     assert(ref, "Fixture node missing")
     await dispatch(AndroidUi.action(fresh, ref, kind, params), fresh)
   }
+  const previous = await ui.tree({ backend: "shell" })
+  assert(!previous.truncated)
   const initial = Number(counters().click)
   await action(button, "activate")
   await until(() => Number(counters().click) === initial + 1, "activity click")
+  // The activity writes its private counters before the accessibility cache is invalidated.
+  await ui.wait(
+    { description: "ReinKit counters", textContains: `click=${initial + 1}` },
+    { backend: "shell" },
+  )
+  const rows = new Map(previous.nodes.map((n) => [n.ref, n]))
+  const delta = await ui.changes([...rows.keys()], { backend: "shell" })
+  for (const ref of delta.removed) rows.delete(ref)
+  for (const node of delta.added) rows.set(node.ref, node)
+  const current = await ui.tree({ backend: "shell" })
+  assert(!current.truncated && delta.added.length && delta.removed.length)
+  assert.deepEqual(
+    delta.order.map((ref) => rows.get(ref)),
+    current.nodes,
+  )
   const stale = await act({ type: "activate", target: { ref: "expired" } }, view)
   assert.equal(stale.code, "STALE_NODE")
   await action(editor, "focus")

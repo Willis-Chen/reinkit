@@ -39,6 +39,7 @@ const flatSelector = {
       checked: { type: "boolean" },
       selected: { type: "boolean" },
       clickable: { type: "boolean" },
+      longClickable: { type: "boolean" },
       scrollable: { type: "boolean" },
       editable: { type: "boolean" },
       name: { type: "string", maxLength: 512 },
@@ -50,10 +51,21 @@ const flatSelector = {
   minProperties: 1,
 }
 const selectorRef = { $ref: "#/$defs/selector" }
+const anchor = object({ name: { type: "string", minLength: 1, maxLength: 512 } })
 const selector = {
   ...flatSelector,
   properties: {
     ...flatSelector.properties,
+    sibling: {
+      ...anchor,
+      description:
+        "Unique named peer with the same direct visible parent. Use one relation plus target fields.",
+    },
+    containing: {
+      ...anchor,
+      description:
+        "Match an ancestor of a unique named node, e.g. {clickable:true,containing:{name:'Edit'}}.",
+    },
     within: {
       ...object(
         {
@@ -219,19 +231,29 @@ export function schema(
     {
       name: "observe",
       description:
-        "Read untrusted nodes (default surface main). Replaces prior refs. filter matches exact fields, optionally within an ancestor by name, role or id. controlDetails adds IDs and attributes." +
+        "Read untrusted nodes (default surface main). Replaces prior refs. filter matches exact fields, optionally within an ancestor by name, role or id. controlDetails adds IDs, longClickable and distinct display text." +
         (canRequestImage
-          ? ' Use include=["image"] alone for PNG only, or ["nodes","image"] for both. Discard actionable=false.'
+          ? ' Use include=["image"] alone for PNG without nodes, or ["nodes","image"] for both. Discard actionable=false.'
           : ""),
       inputSchema: object(
         {
           targetId,
           surfaceId: profiles.length ? identifier : { const: "main" },
           controlDetails: { type: "boolean" },
+          ...(android
+            ? {
+                compact: {
+                  type: "boolean",
+                  description:
+                    "Android nodes default to the system's compact hierarchy. If a visible target is missing from a complete tree, try false once for extra views. May truncate. Does not switch windows.",
+                },
+              }
+            : {}),
           context: {
             type: "boolean",
-            description:
-              "Window and keyboard information where available. Required before hideKeyboard.",
+            description: android
+              ? "Android nodes default to windowSummary (counts, active type, keyboardVisible). Missing means unknown. True adds window IDs, layers, focus and bounds instead, false skips. A visible keyboard may be dismissed with hideKeyboard but does not imply imeReady."
+              : "Window and keyboard information where available.",
           },
           filter: selector,
           ...(mobile && access.image
@@ -302,7 +324,7 @@ export function schema(
       name: "act",
       description:
         (access.text && android
-          ? "Android submit requires describe.constraints.ime=ready after focus. Otherwise skip submit. Use a visible app action, or keyboard.press (version 1, params.key Enter) for a physical Enter if supported. "
+          ? "Android imeReady=true allows typeText at the current cursor without waiting for nodes. Check the intended field first. A visible keyboard alone is insufficient. Android submit requires describe.constraints.ime=ready after focus. Otherwise skip submit. Use a visible app action, or keyboard.press (version 1, params.key Enter) for a physical Enter if supported. "
           : "") +
         "Use one describe.actions entry with the latest observationId. readBack requests fresh nodes after dispatch. scrollTo finds list descendants without clicking." +
         (android ? " Android tap(ref) activates a node. tap(x,y) touches a point." : "") +
@@ -402,7 +424,7 @@ export function schema(
     timeoutMs: { type: "integer", minimum: 1, maximum: maxTime, default: 15000 },
   }
   const safety =
-    " Match one exact target, e.g. {name:'Edit',within:{name:'Paris'}}. No ref/index in selectors. Wait for expected UI after navigation. Stop for ambiguity or confirmation. On failure check steps, failedStep and pending. Query uncertain receipts with wait. Never replay writes."
+    " Selectors require a unique match. For a non-clickable label, select its clickable row with {clickable:true,containing:{name:'Edit'}}. No ref/index in selectors. Wait only for a needed condition. On failure read lastDispatchedStep, steps, readError and pending. Query uncertain receipts with wait. Never replay writes."
   if (modes.sequence) {
     const scope = { $ref: "#/$defs/scope" }
     const observe = tools.find((t) => t.name === "observe")?.inputSchema.properties
@@ -421,6 +443,7 @@ export function schema(
           scope,
           controlDetails: { type: "boolean" },
           context: { type: "boolean" },
+          ...(observe?.compact ? { compact: observe.compact } : {}),
           include: observe?.include,
           ...(observe?.region ? { region: observe.region } : {}),
         },
@@ -447,21 +470,30 @@ export function schema(
         : []),
       ...(!access.readOnly && access.text
         ? [
-            object({
-              op: { const: "typeText" },
-              target: selectorRef,
-              text: { type: "string", minLength: 1, maxLength: 4096 },
-            }),
+            object(
+              {
+                op: { enum: mobile ? ["typeText", "replaceText"] : ["typeText"] },
+                target: selectorRef,
+                text: { type: "string", minLength: 1, maxLength: 4096 },
+              },
+              ["op", "text"],
+            ),
           ]
         : []),
       ...(canPress
-        ? [object({ op: { const: "keyboard.press" }, target: selectorRef, ...press })]
+        ? [
+            object({ op: { const: "keyboard.press" }, target: selectorRef, ...press }, [
+              "op",
+              "version",
+              "params",
+            ]),
+          ]
         : []),
     ]
     tools.push({
       name: "sequence",
       description:
-        "Run known steps in order on one target. See describe.program.steps. End with wait until a unique control or gone for absence. observations:'last' keeps the last read plus receipts and at most one PNG." +
+        "Run known steps in order on one target. See describe.program.steps. Omit target on text/key steps for the current focus. Use wait for a required condition. observations:'last' keeps the last read plus receipts and at most one PNG." +
         (canPress ? " keyboard.press needs a supported key and the same focused editor." : "") +
         safety,
       inputSchema: {
@@ -489,14 +521,20 @@ export function schema(
       {
         name: "js",
         description:
-          "QuickJS async body, await one step at a time (max 24). JSON state persists per target on success. No timers, imports, Node or network. device.describe(), device.observe({filter,include}) returns nodes, return device.view() for compact columns/rows with the same options (null if absent). settleMs:300 for unknown pages (nodes only). device.wait({until|gone|since,timeoutMs}), device.step(sequenceStep). One authorized image per call." +
+          "QuickJS async body, await one step at a time (max 24). Check device.remainingSteps before a batch. Return successfully to save JSON state per target. No timers, imports, Node or network. device.describe(), device.observe({filter,include}) returns nodes, return device.view() for compact columns/rows with the same options (null if absent). Read immediately by default. settleMs requires a stable complete tree. device.wait({until|gone|since,timeoutMs}), device.step(sequenceStep). One authorized image per call." +
           " For local change or stability use the same unique scope:{name:'Group'} in observe and wait({since,scope}). Nodes only. filter controls output separately." +
           (!access.readOnly
             ? " Use " +
               (mobile ? "device.tap(selector), " : "") +
               "device.activate(selector)" +
-              (access.text ? ", device.typeText(field,text)" : "") +
-              (canPress ? ", device.press(field,'Enter') in the same focused editor" : "") +
+              (access.text
+                ? ", device.typeText(text)" +
+                  (mobile ? ", device.replaceText(text) when supported" : "") +
+                  " at confirmed focus. Pass selector first to target a field"
+                : "") +
+              (canPress
+                ? ". device.press('Enter') or device.press(field,'Enter') if supported by program.steps and constraints.keyboardKeys"
+                : "") +
               ". For describe.program.jsActions only: device.act({observationId,action,space?}). Other actions use the separate act tool."
             : "") +
           safety,

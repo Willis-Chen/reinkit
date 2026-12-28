@@ -20,8 +20,10 @@ export interface AgentTools {
 export interface DeviceSession extends AgentTools {
   observe(input: {
     surfaceId: string
-    /** Request editor only when input.text.constraints.editorObservation is true. */
-    include?: ("nodes" | "image" | "editor")[]
+    /** Check input.text.constraints.editorObservation for editor, imeObservation for ime (with nodes). */
+    include?: ("nodes" | "image" | "editor" | "ime")[]
+    /** Android nodes only. With ui.observe.constraints.nativeCompact, false requests extra views for this read. */
+    compact?: boolean
     maxImageBytes?: number
     /** With input.touch.constraints.streamObservation, bind a coordinate gesture to this video. */
     streamId?: string

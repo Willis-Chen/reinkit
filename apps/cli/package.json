@@ -1,6 +1,10 @@
 {
   "name": "@reinkit/cli",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Willis-Chen/reinkit.git"
+  },
   "description": "CLI, TypeScript SDK and MCP server for interacting with Android, iOS, HarmonyOS and Web devices",
   "private": true,
   "type": "module",

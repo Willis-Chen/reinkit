@@ -27,8 +27,23 @@ import {
   verifyTimeout,
 } from "./arguments.js"
 import { editorAnchor, maxSequenceKeys, pressSequence, sequenceKeys } from "./keyboard.js"
-import { context, matchNodes, project, scopeKey, treeSummary } from "./observation.js"
-import { available, errorCode, type Modes, type Output, Program, pixels } from "./program.js"
+import {
+  context,
+  matchNodes,
+  project,
+  scopeKey,
+  treeSummary,
+  windowSummary,
+} from "./observation.js"
+import {
+  available,
+  editorHint,
+  errorCode,
+  type Modes,
+  type Output,
+  Program,
+  pixels,
+} from "./program.js"
 import { navigationKeys, rotations, schema } from "./schema.js"
 import { type Search, scrollTo } from "./scroll.js"
 import { checkRead, verifyChange } from "./verification.js"
@@ -205,6 +220,7 @@ class BoundDevice {
           }
         : {}),
       constraints: {
+        ...(android && ui?.constraints?.nativeCompact === true ? { nativeCompact: true } : {}),
         coordinates: this.browser
           ? "cssPixels"
           : (touch?.constraints?.coordinates ??
@@ -238,6 +254,7 @@ class BoundDevice {
               maxEraseLength: text?.constraints?.maxEraseLength,
               ...(this.target.platform === "android"
                 ? {
+                    ...(text?.constraints?.imeObservation === true ? { imeObservation: true } : {}),
                     submitRequires: "focused ReinKit IME editor",
                     ime: c["input.ime"]?.state ?? "unsupported",
                   }
@@ -271,8 +288,18 @@ class BoundDevice {
     sample?: { view: Observation; signal: AbortSignal },
     run?: Program,
   ): Promise<Output> {
-    const { controlDetails, image, tree, gone, changed, until, filter, timeout, region } =
-      readQuery(args, this.browser ?? this.access)
+    const {
+      controlDetails,
+      image,
+      tree,
+      gone,
+      changed,
+      until,
+      filter,
+      timeout,
+      region,
+      compact: requested,
+    } = readQuery(args, this.browser ?? this.access)
     const surface = typeof args.surfaceId === "string" ? args.surfaceId : "main"
     const scope = run && record(args.scope) ? args.scope : undefined
     const baseline = run ? run.beforeRead(this.baseline, args.since) : this.baseline
@@ -281,6 +308,8 @@ class BoundDevice {
       check(baseline?.local?.key === (scope ? scopeKey(scope) : undefined), "STALE_OBSERVATION")
     }
     const before = scope ? baseline?.local?.signature : baseline?.signature
+    const compact = changed ? baseline?.compact : requested
+    if (compact !== undefined) check(this.target.platform === "android", "UNSUPPORTED_TREE_MODE")
     const local = sample?.signal ?? this.beginRead()
     const signal = run ? AbortSignal.any([local, run.controller.signal]) : local
     checkRead(this.session, signal)
@@ -290,12 +319,19 @@ class BoundDevice {
     delete this.searchBase
     delete this.keyboard
     delete this.baseline
-    if (image) {
+    const androidText =
+      this.target.platform === "android" &&
+      !!this.access.text &&
+      !this.access.readOnly &&
+      surface === "main"
+    if (image || compact !== undefined || (androidText && !this.limits)) {
       const profile = this.limits ?? (await this.describe())
       check(!this.closed && !signal.aborted, "STALE_OBSERVATION")
       this.limits = profile
-      check(profile.imageState === "ready", "SNAPSHOT_UNAVAILABLE")
+      if (image) check(profile.imageState === "ready", "SNAPSHOT_UNAVAILABLE")
+      if (compact !== undefined) check(profile.constraints.nativeCompact, "UNSUPPORTED_TREE_MODE")
     }
+    const bindIme = androidText && this.limits?.constraints.imeObservation === true
     const settle = run && typeof args.settleMs === "number" ? args.settleMs : 0
     const end = performance.now() + (settle ? Math.max(1500, 2 * settle) : timeout)
     let quiet: { signature: string; start: number } | undefined
@@ -303,12 +339,16 @@ class BoundDevice {
     for (;;) {
       run?.check()
       const shot =
-        image && !this.browser ? await captureView(this.session, signal, region) : undefined
+        image && !this.browser
+          ? await captureView(this.session, signal, region, bindIme, compact)
+          : undefined
       const view =
         sample?.view ??
         shot?.view ??
         (await this.session.observe({
           surfaceId: surface,
+          ...(compact !== undefined ? { compact } : {}),
+          ...(bindIme ? { include: ["nodes" as const, "ime" as const] } : {}),
           ...(this.browser
             ? {
                 include: [
@@ -321,23 +361,23 @@ class BoundDevice {
       check(!this.closed && !signal.aborted, "STALE_OBSERVATION")
       const { surfaceId, observationId, width, height, geometryVersion, nodes } = view
       check(surfaceId === surface, "INVALID_SURFACE")
+      if (compact !== undefined) check(view.compact === compact, "UNSUPPORTED_TREE_MODE")
       const { visible, complete } = this.tree(view)
       // Web nodes are already sanitized by Host. Keep select options and per-view option refs.
       const safe = !tree
         ? []
         : this.browser
-          ? matchNodes(visible ?? [], filter, false)
-          : project(visible, controlDetails === true, filter)
+          ? matchNodes(visible ?? [], filter, false, visible, gone)
+          : project(visible, controlDetails === true, filter, gone)
       const wantsContext = !!args.context || args.keyboardVisible !== undefined
-      const meta = wantsContext ? await this.target.windows?.(this.session) : undefined
+      let meta = wantsContext ? await this.target.windows?.(this.session) : undefined
       checkRead(this.session, signal)
-      const ime = meta?.windows.filter((w) => w.ime)
-      const focus = meta?.windows.filter((w) => w.focused)
-      const keyboardVisible = meta?.complete
-        ? !!ime?.length
-        : this.target.platform === "ios" && nodes?.length && view.truncated !== true
-          ? nodes.some((n) => n.role === "Keyboard" && n.visible === true)
-          : undefined
+      const keyboardVisible =
+        meta?.complete && meta.windows.length
+          ? meta.windows.some((w) => w.ime)
+          : this.target.platform === "ios" && nodes?.length && view.truncated !== true
+            ? nodes.some((n) => n.role === "Keyboard" && n.visible === true)
+            : undefined
       const rotation = view.rotation === undefined ? undefined : view.rotation * 90
       const digest =
         complete && tree && shot?.image.alignment !== "partial"
@@ -384,7 +424,7 @@ class BoundDevice {
         continue
       }
       const editorKey =
-        digest && this.access.text
+        tree && this.access.text && (digest || (androidText && view.truncated === true))
           ? editorAnchor(
               view,
               this.target.platform === "harmony",
@@ -395,6 +435,7 @@ class BoundDevice {
       const base = { surfaceId, observationId, width, height, geometryVersion }
       const out: Output = {
         ...base,
+        ...(view.compact !== undefined ? { compact: view.compact } : {}),
         ...(rotation !== undefined ? { rotation } : {}),
         ...(tree ? { nodes: safe } : {}),
         ...(view.truncated ? { truncated: true } : {}),
@@ -429,6 +470,28 @@ class BoundDevice {
           ...(shot.image.region ? { region: shot.image.region } : {}),
         }
       }
+      // Optional second sample only for a published Android tree. Skip private
+      // selector reads, intermediate wait/settle samples and image-only views.
+      if (
+        tree &&
+        surface === "main" &&
+        !wantsContext &&
+        args.context !== false &&
+        (!run || run.publicRead) &&
+        this.target.platform === "android" &&
+        this.target.windows
+      ) {
+        try {
+          meta = await this.target.windows(this.session)
+        } catch {
+          // A failed optional sample means unknown, never "keyboard hidden".
+          meta = undefined
+        }
+        checkRead(this.session, signal)
+        if (meta?.complete && meta.windows.length) out.windowSummary = windowSummary(meta.windows)
+      }
+      const ime = meta?.windows.filter((w) => w.ime)
+      const focus = meta?.windows.filter((w) => w.focused)
       if (
         meta?.complete &&
         ime?.length === 1 &&
@@ -461,7 +524,21 @@ class BoundDevice {
       ) {
         this.searchBase = { ...view, nodes: visible }
       }
-      this.view = { ...base, nodes: safe }
+      // A verified connection authorizes insertion only. A selector that hides the
+      // field must never turn an unrelated filtered read into a typing target.
+      const focused = nodes?.filter((n) => n.focused === true && n.editable === true)
+      const imeReady =
+        bindIme &&
+        view.imeConnectionId &&
+        focused &&
+        (focused.length === 0 || (focused.length === 1 && editor)) &&
+        (!filter || this.editor)
+      if (imeReady) out.imeReady = true
+      this.view = {
+        ...base,
+        ...(tree ? { nodes: safe } : {}),
+        ...(imeReady ? { imeConnectionId: view.imeConnectionId } : {}),
+      }
       return out
     }
   }
@@ -570,6 +647,7 @@ class BoundDevice {
       check(!this.closed && this.view === view && !this.writing, "STALE_OBSERVATION")
       check(profile.actions.includes("keyboard.sequence"), "UNSUPPORTED_ACTION")
       const list = sequenceKeys(args.action, profile.constraints.keyboardKeys ?? [])
+      check(view.nodes, "EDITOR_NOT_OBSERVED")
       check(before, "INCOMPLETE_TREE")
       const anchor = this.editor?.anchor
       check(anchor, "NO_FOCUSED_EDITOR")
@@ -708,6 +786,7 @@ class BoundDevice {
               if (complete) return treeSummary({ ...v, nodes: visible }, this.access.text)
               return undefined
             },
+            this.limits?.constraints.imeObservation === true && surfaceId === "main",
           )
           checkRead(this.session, signal)
           view = final.view
@@ -982,11 +1061,14 @@ export class DeviceMcp {
         },
       }
     } catch (e) {
+      const code = errorCode(e)
+      const hint = e instanceof ToolError ? editorHint(code) : undefined
       return {
         ...base,
         result: {
           isError: true,
-          content: [{ type: "text", text: errorCode(e) }],
+          content: [{ type: "text", text: code }, ...(hint ? [{ type: "text", text: hint }] : [])],
+          ...(hint ? { structuredContent: { code, hint } } : {}),
         },
       }
     }
@@ -1110,6 +1192,8 @@ export class DeviceMcp {
         keys(args, ["targetId", "actionId", "observationId", "action", "readBack", "verify"])
     } else if (name === "observe") check(args.image === undefined)
     if (name === "observe" || name === "wait") {
+      if (args.compact !== undefined)
+        check(name === "observe" && open.platform === "android", "UNSUPPORTED_TREE_MODE")
       check(run || args.scope === undefined)
       if (args.surfaceId !== undefined) {
         id(args.surfaceId)

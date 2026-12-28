@@ -101,7 +101,16 @@ class UiFixtureActivity : Activity() {
                     true
                 }
             }
+        if (mode == "unlisted") field.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         panel.addView(field)
+        if (mode == "pair") {
+            panel.addView(
+                EditText(this).apply {
+                    contentDescription = "Second editor"
+                    setSingleLine()
+                },
+            )
+        }
         panel.addView(
             Button(this).apply {
                 contentDescription = "ReinKit button"
@@ -160,6 +169,7 @@ class UiFixtureActivity : Activity() {
             panel.addView(android.widget.ScrollView(this).apply { addView(rows) })
         }
         setContentView(panel)
+        if (mode == "unlisted") field.requestFocus()
         publish.run()
     }
 

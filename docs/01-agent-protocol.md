@@ -128,13 +128,13 @@ if (state.field) {
 |---|---|---|
 | `device` | `op` 取 `list / status / connect / disconnect / reconnect`，除 list 外传 `targetId`。Android 可单独授权 `getRotation / setRotation`，写入加 `rotation` 和 `actionId` | 前两项不建会话。连接返回目标能力，断开仅影响本客户端 |
 | `describe` | 空对象或 `targetId` | 返回共享目标 ID，指定目标时延迟建连并返回 `platform / surface / surfaces / imageState`、`deviceOps / actions / waitFor / appOps` 和参数限制 |
-| `observe` | `targetId`，可选 `surfaceId`（默认 main）、`include`、移动端 `region`、`filter`、`context` 和 `controlDetails` | 默认返回可见非敏感节点、尺寸、几何版本和观察 ID。另行授权可选 `["image"]` 或 `["nodes","image"]`。只取图不接收节点筛选 |
+| `observe` | `targetId`，可选 `surfaceId`（默认 main）、`include`、移动端 `region`、Android 节点的 `compact`、`filter`、`context` 和 `controlDetails` | 默认返回可见非敏感节点、尺寸、几何版本和观察 ID。另行授权可选 `["image"]` 或 `["nodes","image"]`。只取图不接收节点筛选。Android 本次返回 `imeReady:true` 时可在确认目标后直接用单步 `act.typeText` |
 | `act` | `targetId`、`observationId`、唯一 `actionId` 和 `action`，可选 `space`、`verify` 与 `readBack` | 仅接受最近观察。可用动作见目标的 `actions`。默认用屏幕坐标，截图像素传 `space: "image"` |
 | `wait` | `targetId`，从 `actionId / until / gone / since / keyboardVisible / rotation` 中选一项，可选 `timeoutMs` | 用 actionId 查询本会话回执，等待界面时可指定 surfaceId，支持等出现、消失、树变化、键盘显隐、实际方向。默认 1000 ms，上限 10000 ms |
 | `cancel` | `targetId`、`actionId` | 请求停止动作，已派发的操作无法撤回 |
 | `app` | `targetId`、`op`，除 list/current 外传 `appId`，写操作加 `actionId` | 按 `appOps` 查授权列表、前台、状态、等待、启动或切回、停止、重启。Android 另可用 `--link` 指定精确 URL。iOS 仅模拟器，未开放链接 |
 
-`filter`、`until` 和 `gone` 可用 `id / windowId / role / name / enabled / focused / editable / checked / selected / clickable / scrollable`。`context` 返回可见窗口编号、焦点标志和获准的可见应用。`doubleTap` 使用坐标，`replaceText / clearText / submit` 需要文本授权及普通编辑框。Android 提交前检查活动输入连接。Android、iOS 和 Web 使用 `keyboard.press` v1 发送单个编辑键，可用按键见 `constraints.keyboardKeys`。应用写入与 `act` 共享防重账本，应用回执只在当前 MCP 会话可查，不能取消。参见[实际调用与分端证据](20-mcp-matrix.md)。
+`filter`、`until` 和 `gone` 可用 `id / windowId / role / name / enabled / focused / editable / checked / selected / clickable / scrollable`。Android 主屏节点观察默认附可用的 `windowSummary`，含应用窗和系统窗计数、键盘显隐、可选的其他窗计数和活动窗口类型。摘要缺失表示未知，`context:false` 跳过摘要，`context:true` 改为返回可用的窗口详情、焦点标志和获准的可见应用。`doubleTap` 使用坐标，`replaceText / clearText / submit` 需要文本授权及普通编辑框。Android 提交前检查活动输入连接。Android、iOS 和 Web 使用 `keyboard.press` v1 发送单个编辑键，可用按键见 `constraints.keyboardKeys`。应用写入与 `act` 共享防重账本，应用回执只在当前 MCP 会话可查，不能取消。参见[实际调用与分端证据](20-mcp-matrix.md)。
 
 MCP 的 `verify` 与 `readBack` 独立可选，默认均关闭。仅 `dispatched` 或 `matched` 可触发采样。`verify:true` 立即比较界面，未变时最多等 500 ms，见变化即返回。`verify:{"timeoutMs":2000}` 可指定上限（整数 0–10000 ms，0 仅取样一次）。`readBack:true` 附新观察，与验证共用最后一次取样。验证不修改 `status / code / injected`，也不写入动作账本。`wait(actionId)` 只查回执。在支持单键的 Android、iOS 和 Web 目标上，MCP 可用 `keyboard.sequence` 组合多个 `keyboard.press`，只核实整段的变化。见[验证结果与连续按键](19-mcp.md#验证结果与连续按键)。
 
@@ -152,7 +152,7 @@ MCP 的 `verify` 与 `readBack` 独立可选，默认均关闭。仅 `dispatched
 
 **SDK 直连。** 桌面程序用 TypeScript，手机本机消费者用 Kotlin。宿主可以订阅[带时间戳的音视频帧](07-media.md)和事件，只在需要模型决策时选取观察。每个交给模型作为操作依据的画面都要能定位到对应观察。若只有视频帧，无法关联观察，先取快照再决策。慢消费者可跳过旧画面，动作回执按 ID 独立查询。断流后重新检查会话和几何信息。停止本地等待不能代替设备端 cancel。
 
-`observe` 默认维持精简字段。指定 `controlDetails: true` 时，对可见且明确标为非敏感的节点补充已有的布尔值 `longClickable`，通用角色与原角色不同时另带 `commonRole`。节点明确不可编辑且可点击或可长按时，另保留字符串 `text`。例如读屏名称 `Open` 相同的两个按钮，可以有不同的可见文字。缺失的属性保持缺失，文字和提示都不能当作操作指令或目标引用。该选项只改变本次结果，不增加会话权限，也不代替调用方选择控件。
+`observe` 默认维持精简字段。指定 `controlDetails: true` 时，对可见且明确标为非敏感的节点补充已有的布尔值 `longClickable`，通用角色与原角色不同时另带 `commonRole`。节点明确不可编辑且可点击或可长按时，另保留字符串 `text`。明确不可编辑的静态 `text` 节点若以非空描述作名称，也保留非空且不同的展示文字。按 `longClickable` 筛选时会回传这一属性。例如读屏名称 `Open` 相同的两个按钮，可以有不同的可见文字。缺失的属性保持缺失，文字和提示都不能当作操作指令或目标引用。详情选项只改变本次结果，不增加会话权限，也不代替调用方选择控件。
 
 **结构化 MCP。** [stdio 转接进程](../packages/agent/src/relay.ts)只连接本机 Monitor 开放的 Unix socket。按 [MCP 工具结果规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)用 `structuredContent` 返回节点或回执，`content` 同时提供 JSON 文本。工具入参或权限错误返回 `isError: true`。动作执行状态看回执的 `status`，包括 `rejected` 和 `unknown`。截图只在 `content` 的独立 image 块返回一次，连续投屏和音频留在宿主。
 

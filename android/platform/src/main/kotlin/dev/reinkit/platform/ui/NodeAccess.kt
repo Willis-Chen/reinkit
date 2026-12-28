@@ -1,5 +1,6 @@
 package dev.reinkit.platform.ui
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -24,22 +25,59 @@ fun result(
 @Suppress("DEPRECATION")
 class NodeAccess(
     private val backend: String,
+    private val serviceInfo: () -> AccessibilityServiceInfo?,
+    private val configure: (AccessibilityServiceInfo) -> Unit,
     private val root: () -> AccessibilityNodeInfo?,
     private val windows: (Int) -> List<AccessibilityWindowInfo>,
 ) {
     // References are opaque to callers and recomputed from a fresh traversal before every write.
     private val salt = ByteArray(32).also { SecureRandom().nextBytes(it) }
+    private val expandedPrefix = "$backend-full."
+    private var restorePending = false
 
+    private fun includeUnimportant(include: Boolean) {
+        val info = checkNotNull(serviceInfo())
+        val bit = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        info.flags = if (include) info.flags or bit else info.flags and bit.inv()
+        configure(info)
+        check((checkNotNull(serviceInfo()).flags and bit != 0) == include)
+    }
+
+    // Android's flag belongs to the whole service. Serialize each traversal, including
+    // ref validation, and never keep a non-default policy while a wait is sleeping.
+    @Synchronized
     fun invoke(
         method: String,
         params: JsonObject,
+    ): JsonObject {
+        val target = params.string("ref") ?: params.getAsJsonObject("target")?.string("ref")
+        val expanded = if (method == "ui.tree") params["compact"]?.asBoolean == false else target?.startsWith(expandedPrefix) == true
+        if (restorePending) {
+            includeUnimportant(false)
+            restorePending = false
+        }
+        if (!expanded) return traverse(method, params, target, false)
+        try {
+            restorePending = true
+            includeUnimportant(true)
+            return traverse(method, params, target, true)
+        } finally {
+            includeUnimportant(false)
+            restorePending = false
+        }
+    }
+
+    private fun traverse(
+        method: String,
+        params: JsonObject,
+        target: String?,
+        expanded: Boolean,
     ): JsonObject {
         val surface = params.string("surfaceId") ?: "main"
         val display = if (surface == "main") 0 else surface.removePrefix("display:").toInt()
         require(display >= 0 && (surface == "main" || surface == "display:$display"))
         val all = params["allWindows"]?.asBoolean == true || display != 0
         val tree = method == "ui.tree" || method == "ui.windows"
-        val target = params.string("ref") ?: params.getAsJsonObject("target")?.string("ref")
         val textFocus = method == "typeText" && target == null
         if (!tree && !textFocus && target == null) return result(false, "REF_REQUIRED")
         val nodes = JsonArray()
@@ -67,9 +105,10 @@ class NodeAccess(
                 val redacted = secure || node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
                 val row = describe(node, depth, redacted)
                 digest.update(salt)
+                if (expanded) digest.update(1.toByte())
                 digest.update("$display/$path/$parent/${node.hashCode()}/".toByteArray())
                 val hash = digest.digest(row.toString().toByteArray()).copyOf(15)
-                val ref = "$backend-" + Base64.getUrlEncoder().withoutPadding().encodeToString(hash)
+                val ref = (if (expanded) expandedPrefix else "$backend-") + Base64.getUrlEncoder().withoutPadding().encodeToString(hash)
                 if (!tree && (ref == target || (textFocus && node.isFocused && node.isEditable))) {
                     action =
                         when {
@@ -101,7 +140,18 @@ class NodeAccess(
                         truncated = action == null
                         break
                     }
-                    node.getChild(i)?.let { visit(it, "$path.$i", ref, depth + 1, redacted) }
+                    val child =
+                        if (expanded && Build.VERSION.SDK_INT >= 33) {
+                            // Complete prefetch before restoring the default service flags.
+                            node.getChild(
+                                i,
+                                AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or
+                                    AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE,
+                            )
+                        } else {
+                            node.getChild(i)
+                        }
+                    child?.let { visit(it, "$path.$i", ref, depth + 1, redacted) }
                 }
                 if (node.childCount > 500) truncated = true
             } finally {
@@ -127,7 +177,8 @@ class NodeAccess(
                         },
                     )
                     if (action == null && method != "ui.windows" && (tree || w.isActive)) {
-                        w.root?.let {
+                        val windowRoot = if (expanded && Build.VERSION.SDK_INT >= 33) w.getRoot(0) else w.root
+                        windowRoot?.let {
                             hasRoot = true
                             visit(it, w.id.toString(), null, 0, false)
                         }
@@ -137,7 +188,19 @@ class NodeAccess(
                 list.forEach { it.recycle() }
             }
         } else {
-            root()?.let {
+            val active =
+                if (expanded && Build.VERSION.SDK_INT >= 33) {
+                    // UiAutomation.rootInActiveWindow always starts an asynchronous prefetch.
+                    val list = windows(display)
+                    try {
+                        list.singleOrNull { it.isActive }?.getRoot(0)
+                    } finally {
+                        list.forEach { it.recycle() }
+                    }
+                } else {
+                    root()
+                }
+            active?.let {
                 hasRoot = true
                 visit(it, it.windowId.toString(), null, 0, false)
             }
@@ -145,6 +208,7 @@ class NodeAccess(
         if (!tree) return action ?: result(false, if (textFocus) "NO_EDITOR" else "STALE_NODE")
         if (!hasRoot && method != "ui.windows") return result(false, "NO_WINDOW")
         response.addProperty("backend", backend)
+        if (method == "ui.tree" && params.has("compact")) response.addProperty("compact", !expanded)
         response.add("nodes", nodes)
         response.add("windows", metadata)
         response.addProperty("truncated", truncated)

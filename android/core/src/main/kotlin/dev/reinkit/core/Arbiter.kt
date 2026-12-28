@@ -34,6 +34,12 @@ data class Viewpoint(
     val refs: Set<String> = emptySet(),
     val id: String = UUID.randomUUID().toString(),
     val editorId: String? = null,
+    val ime: ImeBinding? = null,
+)
+
+data class ImeBinding(
+    val id: String,
+    val windowId: Int,
 )
 
 /** Methods are serialized by the session owner. No Binder or I/O while mutating this state. */

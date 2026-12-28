@@ -35,10 +35,21 @@ export function errorCode(e: unknown) {
   )
 }
 
+export function editorHint(code: string) {
+  if (code === "EDITOR_NOT_OBSERVED")
+    return "No bound keyboard connection in this image-only observation. If nodes are allowed, wait until {editable:true,focused:true,enabled:true} and check the intended field before typing. Stay visual in image-only mode."
+  if (code === "EDITOR_CHANGED")
+    return "Check focus and earlier receipts before continuing. Do not replay writes."
+  if (code === "NO_FOCUSED_EDITOR")
+    return "Check for one visible enabled focused editor in the returned nodes. Verify the field and focus before typing. Do not replay earlier writes."
+  return undefined
+}
+
 export const maxSteps = 24
 export const maxTime = 30000
-const writes = ["tap", "activate", "typeText", "keyboard.press"]
-const rawActions = ["activate", "tap", "swipe", "pointer.click"]
+const textSteps = ["typeText", "replaceText", "keyboard.press"]
+const writes = ["tap", "activate", ...textSteps]
+const rawActions = ["activate", "tap", "swipe", "pointer.click", "back", "longPress", "doubleTap"]
 
 function supportedKeys(actions: unknown, constraints: unknown) {
   if (
@@ -76,7 +87,17 @@ function validate(raw: unknown, access: AgentAccess, js: boolean): asserts raw i
     keys(
       raw,
       op === "observe"
-        ? ["op", "filter", "controlDetails", "context", "include", "region", "settleMs", "scope"]
+        ? [
+            "op",
+            "filter",
+            "controlDetails",
+            "context",
+            "compact",
+            "include",
+            "region",
+            "settleMs",
+            "scope",
+          ]
         : ["op", "until", "gone", "since", "timeoutMs", "scope"],
     )
     if (op === "wait")
@@ -110,7 +131,7 @@ function validate(raw: unknown, access: AgentAccess, js: boolean): asserts raw i
     return
   }
   check(typeof op === "string" && writes.includes(op), "UNSUPPORTED_ACTION")
-  selector(target)
+  if (!textSteps.includes(op) || target !== undefined) selector(target)
   if (op === "keyboard.press") {
     check(access.text, "TEXT_NOT_GRANTED")
     keys(raw, ["op", "target", "version", "params"])
@@ -119,8 +140,9 @@ function validate(raw: unknown, access: AgentAccess, js: boolean): asserts raw i
     check(isKeyboardKey(raw.params.key), "UNSUPPORTED_KEY")
     return
   }
-  keys(raw, op === "typeText" ? ["op", "target", "text"] : ["op", "target"])
-  if (op === "typeText") {
+  const typing = op === "typeText" || op === "replaceText"
+  keys(raw, typing ? ["op", "target", "text"] : ["op", "target"])
+  if (typing) {
     check(access.text, "TEXT_NOT_GRANTED")
     check(typeof text === "string" && !!text && text.length <= 4096)
   }
@@ -152,14 +174,15 @@ function argumentHint(op: unknown, js: boolean) {
         " Use settleMs only with nodes, 50-1000." +
         selector
       )
+    case "replaceText":
     case "typeText":
       return js
-        ? "await device.typeText({editable:true,focused:true},string)"
-        : "{op:'typeText',target:{editable:true,focused:true},text:string}"
+        ? `await device.${op}(string) or await device.${op}(selector,string)`
+        : `{op:'${op}',text:string,target?:selector}`
     case "keyboard.press":
       return js
-        ? "await device.press({editable:true,focused:true},key)"
-        : "{op:'keyboard.press',target:{editable:true,focused:true},version:'1',params:{key}}"
+        ? "await device.press(key) or await device.press(selector,key)"
+        : "{op:'keyboard.press',version:'1',params:{key},target?:selector}"
     case "act":
       return js
         ? "Use device.act({observationId,action}) only for describe.program.jsActions. For selectors use device.activate(selector)."
@@ -172,6 +195,7 @@ function argumentHint(op: unknown, js: boolean) {
 type Comparison = {
   id: string
   surfaceId: string
+  compact: boolean | undefined
   signature: string
   local: { key: string; signature: string } | undefined
 }
@@ -183,6 +207,9 @@ export class Program {
   private readonly deadline: number
   private editor: string | undefined
   private expectedEditor: string | undefined
+  private lastDispatchedStep = 0
+  private cursor?: { observationId: string; imeReady: boolean }
+  private ime: string | undefined
   private complete = false
   private image: Buffer | undefined
   private pending: string | undefined
@@ -220,17 +247,21 @@ export class Program {
     this.pending = actionId
   }
 
+  get publicRead() {
+    return this.current?.op === "observe" || this.current?.op === "wait"
+  }
+
   // A selector write takes a private sample. Keep the last caller-visible
   // digest for wait.since in this program only. Never retain actionable refs.
   beforeRead(latest: Comparison | undefined, since: unknown) {
-    if (this.current?.op === "observe" || this.current?.op === "wait") {
+    if (this.publicRead) {
       const prior = this.comparison
       delete this.comparison
       return prior && since === prior.id ? prior : latest
     }
     if (latest && !this.comparison) {
-      const { id, surfaceId, signature, local } = latest
-      this.comparison = { id, surfaceId, signature, local }
+      const { id, surfaceId, signature, local, compact } = latest
+      this.comparison = { id, surfaceId, signature, local, compact }
     }
     return latest
   }
@@ -240,7 +271,8 @@ export class Program {
     check(!this.seen.has(view.observationId), "STALE_OBSERVATION")
     this.seen.add(view.observationId)
     this.complete = complete
-    this.editor = complete ? editor : undefined
+    this.editor = editor
+    this.ime = view.imeConnectionId ? `ime:${view.imeConnectionId}` : undefined
   }
 
   async run(args: Input, states: Map<string, string>) {
@@ -277,7 +309,11 @@ export class Program {
       const failedStep = this.validating ?? steps.length + 1
       let hint: string | undefined
       if (!this.pending) {
-        if (code === "INVALID_ARGUMENT") hint = argumentHint(this.attempted, js)
+        hint = editorHint(code)
+        if (code === "STEP_LIMIT" && js)
+          hint =
+            "State was not saved. Check receipts and current UI. Do not replay writes. Return before device.remainingSteps runs out to save progress."
+        else if (code === "INVALID_ARGUMENT") hint = argumentHint(this.attempted, js)
         else if (
           this.attempted === "keyboard.press" &&
           (code === "UNSUPPORTED_ACTION" || code === "UNSUPPORTED_KEY")
@@ -289,7 +325,12 @@ export class Program {
             "Image coordinates require the latest observation to include an image. Reobserve and locate the target again."
         else if (code === "NOT_DISPATCHED")
           hint =
-            "Check receipts and the current screen. Inspect the target's clickable parent and overlays before deciding how to continue. Do not replay writes."
+            this.current?.op === "tap" || this.current?.op === "activate"
+              ? "Check receipts and the current UI. For a non-clickable label inspect {clickable:true,containing:{name:'Label'}}. Confirm the unique row and check overlays. Never replay writes."
+              : "Check receipts and the current screen. Do not replay writes."
+        else if (code === "WAIT_TIMEOUT")
+          hint =
+            "Wait expired the previous observation. Read the current screen before acting. Check earlier receipts and do not replay writes."
         else if (
           this.current?.op === "observe" &&
           (code === "INCOMPLETE_TREE" || code === "VIEW_UNSTABLE")
@@ -297,6 +338,7 @@ export class Program {
           hint =
             "Read the current screen without settleMs. Check earlier receipts and the intended change before continuing. Do not replay writes."
       }
+      const readFailed = this.publicRead
       if (this.current)
         steps.push({ ...this.current, code, ...(this.pending ? { status: "unknown" } : {}) })
       return {
@@ -305,6 +347,8 @@ export class Program {
         steps,
         failedStep,
         code,
+        ...(readFailed ? { readError: code } : {}),
+        ...(this.lastDispatchedStep ? { lastDispatchedStep: this.lastDispatchedStep } : {}),
         ...(hint ? { hint } : {}),
         pending: this.pending ? [this.pending] : [],
         ...(this.image ? { [pixels]: this.image } : {}),
@@ -333,12 +377,20 @@ export class Program {
       this.attempted = record(step) ? step.op : undefined
       validate(step, this.access, false)
     }
-    // Reject unsupported static keys before any prefix writes. Recheck at the step, too.
+    // Reject unsupported keys and replacement before dispatching a prefix.
     let profile: Input | undefined
     for (const [i, step] of list.entries()) {
-      if (step.op !== "keyboard.press") continue
+      if (step.op !== "keyboard.press" && step.op !== "replaceText") continue
       this.validating = i + 1
-      profile = await this.checkKey(step.params.key, profile)
+      this.attempted = step.op
+      if (step.op === "keyboard.press") profile = await this.checkKey(step.params.key, profile)
+      else {
+        profile ??= await this.invoke("describe", { targetId: this.targetId }, this)
+        check(
+          Array.isArray(profile.actions) && profile.actions.includes(step.op),
+          "UNSUPPORTED_ACTION",
+        )
+      }
     }
     this.validating = undefined
     let previous: Input | undefined
@@ -382,6 +434,10 @@ export class Program {
       return view.nodes[0]
     }
 
+    // A cursor write may consume the immediately preceding, visible focus once.
+    // Selector actions always resolve afresh. No frame survives a write.
+    const cursor = this.cursor
+    delete this.cursor
     let result: Output
     if (op === "describe") {
       result = await call("describe", {})
@@ -396,14 +452,17 @@ export class Program {
         const node = unique(result)
         if (node.editable && node.focused) check(this.editor, "NO_FOCUSED_EDITOR")
       }
-      // Pin a focused editor that the caller saw, including plain observe().
-      // Internal selector reads must not silently replace this anchor.
-      if (
+      const exposed =
         this.editor &&
         Array.isArray(result.nodes) &&
         result.nodes.some((n) => n.editable && n.focused)
-      )
-        this.expectedEditor ??= this.editor
+      if (exposed || result.imeReady === true) {
+        this.expectedEditor ??= this.editor ?? this.ime
+        this.cursor = {
+          observationId: result.observationId as string,
+          imeReady: result.imeReady === true,
+        }
+      }
       row.observationId = result.observationId
     } else {
       const actionId = randomUUID()
@@ -415,21 +474,36 @@ export class Program {
         row.op = (args.action as Input).type
       } else {
         if (op === "keyboard.press") await this.checkKey((args.params as Input).key)
-        const view = await read("observe", { filter: args.target })
-        const node = unique(view)
-        if (op === "typeText" || op === "keyboard.press") {
-          check(node.focused && node.editable && node.enabled && this.editor, "NO_FOCUSED_EDITOR")
-          check(!this.expectedEditor || this.editor === this.expectedEditor, "EDITOR_CHANGED")
-          this.expectedEditor = this.editor
-        } else this.expectedEditor = undefined
-        intent = {
-          observationId: view.observationId,
-          action:
-            op === "typeText"
-              ? { type: op, text: args.text }
-              : op === "keyboard.press"
+        const view: Input =
+          cursor && args.target === undefined && typeof op === "string" && textSteps.includes(op)
+            ? cursor
+            : await read("observe", { filter: args.target })
+        if (typeof op === "string" && textSteps.includes(op)) {
+          // An explicit selector still promises a unique match. The cursor
+          // variant needs only the active editor, just like standalone act.
+          if (args.target !== undefined) {
+            const node = unique(view)
+            check(node.focused && node.editable && node.enabled, "NO_FOCUSED_EDITOR")
+          }
+          const insert = op === "typeText" && args.target === undefined && view.imeReady === true
+          check(this.editor || insert, "NO_FOCUSED_EDITOR")
+          const active = this.editor ?? this.ime
+          check(!this.expectedEditor || active === this.expectedEditor, "EDITOR_CHANGED")
+          this.expectedEditor = active
+          intent = {
+            observationId: view.observationId,
+            action:
+              op === "keyboard.press"
                 ? { type: op, version: args.version, params: args.params }
-                : { type: op, target: { ref: node.ref } },
+                : { type: op, text: args.text },
+          }
+        } else {
+          const node = unique(view)
+          this.expectedEditor = undefined
+          intent = {
+            observationId: view.observationId,
+            action: { type: op, target: { ref: node.ref } },
+          }
         }
       }
       row.observationId = intent.observationId
@@ -441,6 +515,7 @@ export class Program {
         this.pending = undefined
       if (result.code) throw new ToolError(String(result.code))
       check(result.status === "dispatched" || result.status === "matched", "DISPATCH_NOT_CONFIRMED")
+      this.lastDispatchedStep = this.steps.length + 1
     }
     this.bytes += Buffer.byteLength(JSON.stringify(result))
     check(this.bytes <= 256 * 1024, "OUTPUT_LIMIT")
@@ -453,7 +528,7 @@ export class Program {
   private async script(code: unknown, state: string) {
     check(typeof code === "string" && code.length > 0 && code.length <= 16384)
     const worker = new Worker(new URL("./cua-worker.js", import.meta.url), {
-      workerData: { code, state, deadline: this.deadline },
+      workerData: { code, state, maxSteps, deadline: this.deadline },
       env: {},
       execArgv: [],
       stdout: true,
