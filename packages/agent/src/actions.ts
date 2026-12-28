@@ -98,6 +98,7 @@ export function parseAction(
       check(!image && raw.version === "1" && record(raw.params))
       keys(raw.params, ["key"])
       check(isKeyboardKey(raw.params.key), "UNSUPPORTED_KEY")
+      check(view.nodes, "EDITOR_NOT_OBSERVED")
       check(editor, "NO_FOCUSED_EDITOR")
       return KeyboardInput.press(raw.params.key)
     }
@@ -191,6 +192,9 @@ export function parseAction(
       const text = needsText ? raw.text : ""
       check(typeof text === "string" && (!needsText || text.length > 0) && text.length <= 4096)
       check(!image)
+      if (raw.type === "typeText" && platform === "android" && view.imeConnectionId)
+        return KeyboardInput.text(text)
+      check(view.nodes, "EDITOR_NOT_OBSERVED")
       check(editor, "NO_FOCUSED_EDITOR")
       if (raw.type === "typeText") return KeyboardInput.text(text)
       if (platform === "android") {

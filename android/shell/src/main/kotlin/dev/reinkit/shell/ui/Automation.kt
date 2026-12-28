@@ -53,9 +53,10 @@ internal class Automation(
         try {
             val config = checkNotNull(instance.serviceInfo)
             config.flags =
-                config.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                // Ask Android to build the semantic hierarchy before our traversal budget applies.
+                (config.flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()) or
+                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
             config.eventTypes = AccessibilityEvent.TYPES_ALL_MASK
             config.notificationTimeout = 30
             instance.serviceInfo = config
@@ -81,8 +82,9 @@ internal class Automation(
     }
 
     val active get() = ui != null
+
     val nodes =
-        NodeAccess("shell", { obtain().rootInActiveWindow }) { display ->
+        NodeAccess("shell", { obtain().serviceInfo }, { obtain().serviceInfo = it }, { obtain().rootInActiveWindow }) { display ->
             if (Build.VERSION.SDK_INT >= 30) {
                 obtain().windowsOnAllDisplays[display].orEmpty()
             } else if (display == 0) {

@@ -29,13 +29,24 @@ const bridge = vm.newFunction("request", (arg) => {
 vm.setProp(vm.global, "request", bridge)
 bridge.dispose()
 
+// Only completed host steps consume this advisory count. Program still enforces the limit.
+let remaining = workerData.maxSteps
+const budget = vm.newFunction("remainingSteps", () => vm.newNumber(remaining))
+vm.setProp(vm.global, "remainingSteps", budget)
+budget.dispose()
+
 const program = vm.evalCode(
   `(async () => {
   "use strict"
+  const stepsLeft = remainingSteps
+  delete globalThis.remainingSteps
   const state = JSON.parse(${JSON.stringify(workerData.state)})
   const step = async args => JSON.parse(await request(JSON.stringify(args)))
   const observe = args => step({...args,op:"observe"})
+  const textStep = op => (target,text) => typeof target === "string" && text === undefined
+    ? step({op,text:target}) : step({op,target,text})
   const device = Object.freeze({
+    get remainingSteps() { return stepsLeft() },
     step, describe: () => step({op:"describe"}),
     observe,
     view: async args => {
@@ -48,8 +59,11 @@ const program = vm.evalCode(
     wait: args => step({...args,op:"wait"}),
     tap: target => step({op:"tap",target}),
     activate: target => step({op:"activate",target}),
-    typeText: (target,text) => step({op:"typeText",target,text}),
-    press: (target,key) => step({op:"keyboard.press",target,version:"1",params:{key}}),
+    typeText: textStep("typeText"),
+    replaceText: textStep("replaceText"),
+    press: (target,key) => typeof target === "string" && key === undefined
+      ? step({op:"keyboard.press",version:"1",params:{key:target}})
+      : step({op:"keyboard.press",target,version:"1",params:{key}}),
     act: args => step({...args,op:"act"})
   })
   const value = await (async () => {
@@ -82,6 +96,7 @@ function pump() {
   const { json, promise } = queued
   port?.once("message", (reply: string) => {
     queued = undefined
+    remaining--
     const handle = vm.newString(reply)
     promise.resolve(handle)
     handle.dispose()

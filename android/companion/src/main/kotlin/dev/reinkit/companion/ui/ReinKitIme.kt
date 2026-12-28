@@ -12,6 +12,7 @@ import android.view.inputmethod.InputConnection
 import com.google.gson.JsonObject
 import dev.reinkit.companion.BootstrapProvider
 import dev.reinkit.platform.ui.result
+import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -21,6 +22,9 @@ class ReinKitIme : InputMethodService() {
     @Volatile internal var editing = false
 
     @Volatile private var epoch = 0L
+
+    // Per start, including restarts. The epoch counter alone can repeat after service recreation.
+    private var connectionId: String? = null
     private val main = Handler(Looper.getMainLooper())
     private var keyboard: ImeKeyboard? = null
     internal var lexicon: PinyinLexicon? = null
@@ -80,11 +84,13 @@ class ReinKitIme : InputMethodService() {
         super.onStartInput(attribute, restarting)
         epoch++
         editing = attribute != null && attribute.inputType != InputType.TYPE_NULL
+        connectionId = if (editing) UUID.randomUUID().toString() else null
         changed()
     }
 
     override fun onFinishInput() {
         editing = false
+        connectionId = null
         epoch++
         changed()
         super.onFinishInput()
@@ -135,6 +141,30 @@ class ReinKitIme : InputMethodService() {
 
                     !editing || connection == null || info == null -> {
                         result(false, "NO_EDITOR")
+                    }
+
+                    method == "ime.observe" || method == "ime.commitObserved" -> {
+                        val id = connectionId
+                        when {
+                            id == null || info.packageName.isNullOrBlank() || sensitive(info) -> {
+                                result(false, "NO_EDITOR")
+                            }
+
+                            method == "ime.observe" -> {
+                                result(true).apply {
+                                    addProperty("imeConnectionId", id)
+                                    addProperty("package", info.packageName)
+                                }
+                            }
+
+                            p.get("imeConnectionId")?.asString != id -> {
+                                result(false, "STALE_EDITOR")
+                            }
+
+                            else -> {
+                                dispatch("ime.commit", p, connection, info)
+                            }
+                        }
                     }
 
                     p.has("package") && p["package"].asString != info.packageName -> {

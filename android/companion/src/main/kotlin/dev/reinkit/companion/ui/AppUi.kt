@@ -14,7 +14,7 @@ import dev.reinkit.platform.ui.uiEvent
 
 class ReinKitAccessibility : AccessibilityService() {
     private val nodes =
-        NodeAccess("app", { rootInActiveWindow }) { display ->
+        NodeAccess("app", { serviceInfo }, { serviceInfo = it }, { rootInActiveWindow }) { display ->
             if (Build.VERSION.SDK_INT >= 30) {
                 windowsOnAllDisplays[display].orEmpty()
             } else if (display == 0) {
@@ -68,6 +68,7 @@ object AppUi {
                     operation == "ui.status" -> {
                         result(true).apply {
                             addProperty("app", service != null)
+                            addProperty("nativeCompact", true)
                             addProperty("ime", ime != null)
                             addProperty("editor", ime?.editing == true)
                         }

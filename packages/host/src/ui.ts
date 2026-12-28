@@ -40,6 +40,7 @@ export type UiRule = {
 export type UiOptions = {
   surfaceId?: string
   backend?: "shell" | "app" | "auto"
+  /** Android's accessibility hierarchy (default true). False requests non-important views too. */
   compact?: boolean
   allWindows?: boolean
 }
@@ -166,6 +167,8 @@ export class AndroidUi {
     })
     if (result.ok !== true)
       throw new Error(typeof result.code === "string" ? result.code : "UI_UNAVAILABLE")
+    if (params.compact !== undefined && result.compact !== params.compact)
+      throw new Error("UNSUPPORTED_TREE_MODE")
     return result
   }
   async status() {

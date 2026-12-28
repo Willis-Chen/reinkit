@@ -20,8 +20,8 @@ export function sequenceKeys(raw: Input, supported: readonly Key[]) {
   return copy
 }
 
-// Refs and editable values can change on every press. Require a unique, visible
-// editor in the same app, window and geometry. Never select a replacement by ref.
+// Frame refs and text change on every edit. A unique resource ID in the same
+// app/window survives relayout. Keep bounds for anonymous or repeated IDs.
 export function editorAnchor(
   view: Observation,
   allowRedacted = false,
@@ -39,8 +39,21 @@ export function editorAnchor(
     (!field.id && !field.bounds)
   )
     return
+  const uniqueId =
+    !!field.id &&
+    !!field.package &&
+    field.windowId !== undefined &&
+    view.truncated === false &&
+    !nodes.some(
+      (n) =>
+        n !== field &&
+        n.editable &&
+        n.package === field.package &&
+        n.windowId === field.windowId &&
+        n.id === field.id,
+    )
   const identity = (n: typeof field) =>
-    JSON.stringify([n.package, n.windowId, n.id, n.role, n.bounds])
+    JSON.stringify([n.package, n.windowId, n.id, n.role, uniqueId ? null : n.bounds])
   const editor = identityOf?.(view.observationId, field.ref)
   if (identityOf && !editor) return
   const key = identity(field)

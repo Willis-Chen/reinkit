@@ -16,6 +16,8 @@ async function sample(
   surfaceId: string,
   signal: AbortSignal,
   remaining: number | undefined,
+  ime: boolean,
+  compact: boolean | undefined,
 ) {
   checkRead(session, signal)
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -26,7 +28,14 @@ async function sample(
     if (remaining !== undefined) timer = setTimeout(abort, Math.ceil(remaining))
   })
   try {
-    return await Promise.race([session.observe({ surfaceId, include: ["nodes"] }), stopped])
+    return await Promise.race([
+      session.observe({
+        surfaceId,
+        include: ime ? ["nodes", "ime"] : ["nodes"],
+        ...(compact !== undefined ? { compact } : {}),
+      }),
+      stopped,
+    ])
   } finally {
     clearTimeout(timer)
     if (abort) signal.removeEventListener("abort", abort)
@@ -40,6 +49,7 @@ export async function verifyChange(
   confirmedAt: number,
   timeout: number,
   summarize: (view: Observation) => Summary | undefined,
+  ime = false,
 ) {
   const end = confirmedAt + timeout
   const interval = Math.min(75, Math.max(10, timeout / 5))
@@ -48,11 +58,18 @@ export async function verifyChange(
     const started = performance.now()
     const remaining = end - started
     check(timeout === 0 || remaining > 0)
-    const view = await sample(session, before.surfaceId, signal, timeout ? remaining : undefined)
+    const view = await sample(
+      session,
+      before.surfaceId,
+      signal,
+      timeout ? remaining : undefined,
+      ime,
+      before.compact,
+    )
     checkRead(session, signal)
     check(timeout === 0 || performance.now() <= end)
     const after = summarize(view)
-    if (!after || after.surfaceId !== before.surfaceId)
+    if (!after || after.surfaceId !== before.surfaceId || after.compact !== before.compact)
       return { view, verification: { changedFromBefore: null, code: "INCOMPLETE_TREE" } }
     const changedFromBefore =
       before.signature !== after.signature ||

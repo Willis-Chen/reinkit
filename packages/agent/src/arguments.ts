@@ -41,7 +41,7 @@ export function id(value: unknown): asserts value is string {
 export function selector(value: unknown, scoped = true): Input {
   check(record(value) && Object.keys(value).length > 0)
   keys(value, [
-    ...(scoped ? ["within"] : []),
+    ...(scoped ? ["within", "sibling", "containing"] : []),
     "role",
     "name",
     "id",
@@ -49,13 +49,23 @@ export function selector(value: unknown, scoped = true): Input {
     "checked",
     "selected",
     "clickable",
+    "longClickable",
     "scrollable",
     "editable",
     "focused",
     "enabled",
   ])
   for (const [k, v] of Object.entries(value)) {
-    if (k === "within") {
+    if (k === "sibling" || k === "containing") {
+      check(
+        Object.keys(value).length > 1 &&
+          value.within === undefined &&
+          !(value.sibling && value.containing) &&
+          record(v),
+      )
+      keys(v, ["name"])
+      check(typeof v.name === "string" && v.name.trim().length > 0 && v.name.length <= 512)
+    } else if (k === "within") {
       check(Object.keys(value).length > 1 && record(v))
       keys(v, ["name", "role", "id"])
       selector(v, false)
@@ -69,7 +79,8 @@ export function selector(value: unknown, scoped = true): Input {
 }
 
 export function readQuery(args: Input, access: AgentAccess) {
-  const { controlDetails, include } = args
+  const { controlDetails, include, compact } = args
+  check(compact === undefined || typeof compact === "boolean")
   check(args.context === undefined || typeof args.context === "boolean")
   check(controlDetails === undefined || typeof controlDetails === "boolean")
   check(
@@ -84,7 +95,10 @@ export function readQuery(args: Input, access: AgentAccess) {
   check(!image || access.image, "IMAGE_NOT_GRANTED")
   check(
     tree ||
-      (args.filter === undefined && controlDetails === undefined && args.context === undefined),
+      (args.filter === undefined &&
+        controlDetails === undefined &&
+        args.context === undefined &&
+        compact === undefined),
   )
   let region: Size["region"]
   if (args.region !== undefined) {
@@ -120,7 +134,7 @@ export function readQuery(args: Input, access: AgentAccess) {
         ? undefined
         : selector(args.filter)
   const timeout = until ? timeoutMs(args.timeoutMs) : 0
-  return { controlDetails, image, tree, gone, changed, until, filter, timeout, region }
+  return { controlDetails, image, tree, gone, changed, until, filter, timeout, region, compact }
 }
 
 export function validateApp(args: Input, open: Open, readOnly: boolean) {

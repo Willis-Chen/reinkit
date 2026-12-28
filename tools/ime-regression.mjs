@@ -312,12 +312,50 @@ try {
     await hit("8")
     await content("8")
     await close()
-    await focus("password")
-    await language(false)
     const edits = async () =>
       Number(
         (await shell(`run-as ${pkg} cat files/reinkit-counters.txt`)).match(/\bedits=(\d+)/)?.[1],
       )
+    const bound = () => session.observe({ surfaceId: "main", include: ["nodes", "ime"] })
+    assert.equal(
+      (await session.describe()).capabilities["input.text"].constraints.imeObservation,
+      true,
+    )
+    await focus("pair")
+    const first = await bound()
+    const second = first.nodes.find((n) => n.package === pkg && n.name === "Second editor")
+    assert(first.imeConnectionId && second && field(first.nodes).focused)
+    await tap(second)
+    await until(async () => {
+      const next = await bound()
+      return (
+        next.imeConnectionId &&
+        next.imeConnectionId !== first.imeConnectionId &&
+        next.nodes.some(
+          (n) => n.windowId === second.windowId && n.name === second.name && n.focused,
+        )
+      )
+    }, "distinct editor connections within one window")
+    await close()
+    // Use a fixture that intentionally leaves its ordinary editor out of the hierarchy.
+    await shell(`am start -W -f 0x18000000 -n ${pkg}/.ui.UiFixtureActivity --es editor unlisted`)
+    const hidden = await until(async () => {
+      const view = await bound()
+      return (
+        view.imeConnectionId &&
+        !view.nodes.some((n) => n.editable) &&
+        view.nodes.some((n) => n.package === pkg && n.name === "ReinKit button") &&
+        view
+      )
+    }, "connection without a node")
+    await act({ type: "typeText", text: "sample" }, hidden.observationId)
+    await until(async () => (await edits()) === 1, "one edit without an AX editor")
+    console.log(
+      "PASS Android IME binding across focus changes and insertion without an editor node",
+    )
+    await focus("password")
+    assert.equal((await bound()).imeConnectionId, undefined)
+    await language(false)
     const before = await edits()
     await hit("a")
     await until(async () => (await edits()) > before, "password edit count")

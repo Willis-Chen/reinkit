@@ -135,7 +135,7 @@ Android 的进程判据来自 UID 和包名或包名前缀，自定义进程可�
 - `scroll` 可省略目标，改为屏幕中部纵向滑动。传容器引用时看 `constraints.scrollTarget`，Android 的 `semantic` 使用无障碍滚动，iOS 的 `gesture` 在可见范围内纵向滑动。只有 `viewport` 时不能指定容器。方向取 `forward / backward`。
 - `scrollTo` 只查指定列表可见子孙，匹配后不自动点击。已有目标时滚动 0 次，默认上限为 3 次，可设 1–5 次。每步重新核对容器、窗口和几何，9 秒后不发新步骤。原回执可查 `matched` 和 `steps`。加 `readBack:true` 以取得新的节点引用。取消仅阻止后续步骤。
 - `pressKey` 仅支持 `up / down / left / right / center / tab / pageUp / pageDown`。首次导航可能从触控模式切换为焦点导航。双指以指定坐标为中心向内 `in` 或向外 `out`，靠近水平边缘会拒绝。实测确认两根手指到达应用，缩放效果由应用决定。
-- `hideKeyboard` 前必须用 `observe` 加 `context:true` 或 `wait` 加 `keyboardVisible:true`。需完整且唯一的输入法窗口、当前树中的聚焦窗口，派发前再核对两者，避免误退页面。
+- `hideKeyboard` 可用默认 Android 节点观察中 `windowSummary.keyboardVisible:true` 对应的新观察 ID，也可用 `observe` 加 `context:true` 或 `wait` 加 `keyboardVisible:true`。需完整且唯一的输入法窗口、当前树中的聚焦窗口，派发前再核对两者，避免误退页面。
 - 屏幕坐标在 Android、鸿蒙是像素，iOS 是逻辑点。图片坐标由 Host 分轴换算。长按和滑动 1–5000 ms，拖动先按住 600 ms，再移动 1–4400 ms。鸿蒙滑动速度 200–40000 像素/秒。
 - 编辑需 `--text`、最新树包含唯一已聚焦且启用的普通编辑框。Android 最多 4096，`typeText` 优先走输入法，无输入连接时可能整框替换。清空和替换用 `ui.setText` 绑定引用。`submit` 需要活动的 ReinKit 输入法编辑连接，`describe.constraints.ime` 为 `ready` 且动作列出 `submit` 时可用，派发前再次确认。MCP 不切换系统输入法。
 - iOS 需软件键盘，输入最长 1024。清空或替换仅处理原内容最多 128 字符的编辑框。从光标向前删除后复核同应用、同框、仍聚焦且为空，失败不继续追加，可能已部分删除，需重新观察。提交是 Return，多行编辑器可能换行。鸿蒙普通编辑框只给空名、引用、位置和状态，不传草稿。输入最多 512 个 Unicode 字母、数字、空格或 `.,_@+-`。

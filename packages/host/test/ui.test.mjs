@@ -25,6 +25,33 @@ test("UI selectors stay session-bound, ambiguity fails and fresh observations ga
     target: { ref: row.ref },
   })
 })
+test("AndroidUi only accepts an explicit tree mode when the native backend confirms it", async () => {
+  const requests = []
+  const ui = new AndroidUi(
+    {
+      request: async (_, { params }) => {
+        requests.push(params)
+        return {
+          ok: true,
+          backend: "shell",
+          truncated: false,
+          nodes: [row],
+          ...(params.compact === false ? { compact: false } : {}),
+        }
+      },
+    },
+    binding,
+  )
+  await ui.tree()
+  assert.equal((await ui.find({ name: "Hello" }, { compact: false })).ref, row.ref)
+  await assert.rejects(ui.tree({ compact: true }), /UNSUPPORTED_TREE_MODE/)
+  assert.deepEqual(requests, [
+    {},
+    { compact: false, selector: { name: "Hello" } },
+    { compact: true },
+  ])
+})
+
 test("partial trees never imply absence", async () => {
   const ui = new AndroidUi(
     { request: async () => ({ ok: true, truncated: true, nodes: [] }) },

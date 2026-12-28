@@ -184,7 +184,8 @@ for (const [delay, input, elapsed, samples, changed] of [
     assert.equal(result.verification.changedFromBefore, changed)
     assert.equal(h.reads.length, 1 + samples)
     assert.equal(h.writes.length, 1)
-    assert.equal(windows, input.readBack ? 1 : 0)
+    // The initial public observation samples once. Verification polls do not.
+    assert.equal(windows, input.readBack ? 2 : 1)
     if (input.readBack) {
       assert.equal(result.observation.observationId, `o${1 + samples}`)
       assert.equal(result.observation.nodes[0].ref, `e${1 + samples}`)

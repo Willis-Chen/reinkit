@@ -4,7 +4,7 @@
 
 [versions.json](fixtures/versions.json) 中每条记录给出客户端支持的精确版本字符串列表 `offered` 和协商结果 `expected`。服务端按偏好顺序从高到低选择共同版本，空列表或无交集返回拒绝，样例以 null 表示。不能按小数或字典序比较版本。
 
-[control.json](fixtures/control.json) 的 observe 示例包含可选的 Android `editor` 请求及 `editorId` 回执，需先确认 `input.text.constraints.editorObservation`。支持 `input.text.constraints.directKeyboard` 的 Android 端允许键盘使用 `include: []`，无需编辑框、图像或节点。
+[control.json](fixtures/control.json) 的 observe 示例包含 Android 节点观察的可选 `compact:false` 及同值回执。显式模式需检查 `ui.observe.constraints.nativeCompact`，默认由系统精简。该示例还包含可选的 Android `editor` 请求及 `editorId` 回执，需先确认 `input.text.constraints.editorObservation`。同一例中还展示 `ime` 和 `imeConnectionId`。仅在 `input.text.constraints.imeObservation=true` 时随 `nodes` 请求 `ime`。两种绑定相互独立。支持 `input.text.constraints.directKeyboard` 的 Android 端允许键盘使用 `include: []`，无需编辑框、图像或节点。
 
 同一文件的 `playbackSources` 包含 Android 所有可捕获应用和指定 UID 两种授权范围。申请授权和开轨时使用相同的 `sourceId`。
 

@@ -26,19 +26,25 @@ async function fixture(t, options = {}) {
         surfaces: [],
         capabilities: {
           "input.touch": { state: "ready", actions: options.touch ?? ["tap"] },
-          "ui.observe": { state: "ready" },
-          "input.text": { state: "ready" },
+          "ui.observe": { state: "ready", constraints: { nativeCompact: options.nativeCompact } },
+          "input.text": {
+            state: "ready",
+            actions: options.textActions,
+            constraints: { imeObservation: options.ime },
+          },
           "keyboard.press": options.keyboard?.(),
           "display.snapshot": { state: "ready" },
         },
       }
     },
-    async observe() {
+    async observe(input) {
+      options.read?.(input)
       const i = ++reads
       return {
         surfaceId: "main",
         geometryVersion: 1,
         observationId: `o${i}`,
+        ...(options.nativeCompact && input.compact !== undefined ? { compact: input.compact } : {}),
         width: 1,
         height: 1,
         truncated: false,
@@ -81,6 +87,7 @@ async function fixture(t, options = {}) {
   const open = Object.assign(async () => session, {
     platform: options.platform ?? "android",
     profile: options.profile,
+    windows: options.windows,
   })
   const peer = new DeviceMcp(
     new Map([
@@ -144,6 +151,78 @@ test("compact JS views use one public read, preserving coordinates, flags and re
   assert(!("rows" in shot.value))
 })
 
+test("Android native tree mode is per read and follows since, verification and both image samples", async (t) => {
+  const reads = []
+  const h = await fixture(t, {
+    access: { image: true },
+    nativeCompact: true,
+    read: (r) => reads.push(r.compact),
+  })
+  assert.equal((await h.call("describe")).constraints.nativeCompact, true)
+  const expanded = await h.call("observe", { compact: false })
+  assert.equal(expanded.compact, false)
+  const change = await h.call("wait", { since: expanded.observationId, timeoutMs: 0 })
+  assert.equal(change.matched, false)
+  const original = await h.call("observe", { compact: false })
+  const result = await h.call("act", {
+    observationId: original.observationId,
+    actionId: "test",
+    action: { type: "tap", target: { ref: "b3" } },
+    verify: { timeoutMs: 0 },
+    readBack: true,
+  })
+  assert.equal(result.verification.changedFromBefore, false)
+  assert.equal(result.observation.compact, false)
+  const normal = await h.call("observe")
+  assert(!("compact" in normal))
+  await h.call("observe", { compact: false, include: ["nodes", "image"] })
+  assert.deepEqual(reads, [false, false, false, false, undefined, false, false])
+  const js = await h.js("return (await device.view({compact:false})).compact")
+  assert.equal(js.value, false)
+  const seq = await h.sequence([{ op: "observe", compact: true }, { op: "observe" }])
+  assert.equal(seq.steps[0].observation.compact, true)
+  assert(!("compact" in seq.steps[1].observation))
+  assert.deepEqual(reads.slice(7), [false, true, undefined])
+})
+
+test("missing support, non-boolean flags and image-only reads cannot silently switch modes", async (t) => {
+  let count = 0
+  for (const options of [{}, { platform: "ios", nativeCompact: true }]) {
+    const h = await fixture(t, { ...options, access: { image: true }, read: () => count++ })
+    assert((await h.request("observe", { compact: false })).isError)
+    assert((await h.request("observe", { compact: "false" })).isError)
+    assert((await h.request("observe", { include: ["image"], compact: false })).isError)
+  }
+  assert.equal(count, 0)
+})
+
+test("only published Android tree reads sample window metadata in programs", async (t) => {
+  let reads = 0
+  const windows = async () => {
+    reads++
+    return { complete: true, windows: [{ type: 1, active: true, windowId: 9 }] }
+  }
+  const h = await fixture(t, { windows, access: { image: true } })
+  const image = await h.js("return device.view({include:['image']})")
+  assert(image.value.image)
+  assert(!("windowSummary" in image.value))
+  assert.equal(reads, 0)
+  const plain = await h.js("return device.view()")
+  assert.deepEqual(plain.value.windowSummary, {
+    application: 1,
+    system: 0,
+    active: "application",
+    keyboardVisible: false,
+  })
+  assert.equal(reads, 1)
+  const seq = await h.sequence([tap, { op: "observe" }])
+  assert.deepEqual(seq.steps[1].observation.windowSummary, plain.value.windowSummary)
+  assert.equal(reads, 2)
+  const other = await fixture(t, { windows, platform: "ios" })
+  assert(!("windowSummary" in (await other.call("observe"))))
+  assert.equal(reads, 2)
+})
+
 test("selector definitions resolve inside each tool without duplicating action branches", async (t) => {
   for (const readOnly of [false, true]) {
     const h = await fixture(t, { access: { readOnly, image: true }, text: !readOnly })
@@ -173,23 +252,32 @@ test("selector definitions resolve inside each tool without duplicating action b
   }
 })
 
-test("script gestures follow the program allowlist, distinct from standalone act", async (t) => {
+test("script gestures require the same declared action and latest observation as act", async (t) => {
   const touch = ["tap", "input.longPress", "input.doubleTap", "input.back"]
   const h = await fixture(t, { touch })
+  const limited = await fixture(t)
   const profile = await h.call("describe")
   const press = { type: "longPress", target: { x: 0, y: 0 }, durationMs: 500 }
   for (const action of [press, { type: "doubleTap", target: press.target }, { type: "back" }]) {
     assert(profile.actions.includes(action.type))
-    assert(!profile.program.jsActions.includes(action.type))
-    const { observationId } = await h.call("observe")
-    const result = await h.js(`await device.act(${JSON.stringify({ observationId, action })})`)
-    assert.equal(result.code, "UNSUPPORTED_ACTION")
+    assert(profile.program.jsActions.includes(action.type))
+    for (const host of [h, limited]) {
+      const { observationId } = await host.call("observe")
+      const code = `await device.act(${JSON.stringify({ observationId, action })})`
+      const result = await host.js(code)
+      if (host === limited) assert.equal(result.code, "UNSUPPORTED_ACTION")
+      else {
+        assert.equal(result.ok, true)
+        assert.equal((await host.js(code)).code, "STALE_OBSERVATION")
+      }
+    }
   }
-  assert.equal(h.actions.length, 0)
+  assert.equal(limited.actions.length, 0)
+  assert.equal(h.actions.length, 3)
   const { observationId } = await h.call("observe")
   const result = await h.call("act", { observationId, action: press, actionId: "press-once" })
   assert.equal(result.status, "dispatched")
-  assert.equal(h.actions.length, 1)
+  assert.equal(h.actions.length, 4)
 })
 
 test("unsupported Enter preserves the typed prefix and gives recovery guidance without text", async (t) => {
@@ -1012,4 +1100,463 @@ test("a cycle under the requested anchor cannot become a scoped baseline", async
   const r = await h.sequence([{ op: "observe", scope: { name: "Item A" } }, tap])
   assert.equal(r.code, "INCOMPLETE_TREE")
   assert.equal(h.actions.length, 0)
+})
+
+test("image-only reads invalidate the editor without reporting loss of focus or authorizing input", async (t) => {
+  const h = await fixture(t, { access: { image: true } })
+  const edit = (observationId, actionId) => ({
+    observationId,
+    actionId,
+    action: { type: "typeText", text: "safe" },
+  })
+  await h.call("observe")
+  const image = await h.call("observe", { include: ["image"] })
+  const denied = await h.request("act", edit(image.observationId, "image"))
+  assert.equal(denied.isError, true)
+  assert.equal(denied.content[0].text, "EDITOR_NOT_OBSERVED")
+  assert.match(denied.structuredContent.hint, /If nodes are allowed/)
+  assert.equal(h.actions.length, 0)
+  const refreshed = await h.call("wait", {
+    until: { focused: true, editable: true, enabled: true },
+    timeoutMs: 0,
+  })
+  assert.equal(
+    (await h.call("act", edit(refreshed.observationId, "confirmed"))).status,
+    "dispatched",
+  )
+  assert.equal(h.actions.length, 1)
+  const other = await h.call("observe", { filter: { name: "Open" } })
+  assert.equal(
+    (await h.request("act", edit(other.observationId, "other"))).content[0].text,
+    "NO_FOCUSED_EDITOR",
+  )
+  const restricted = await fixture(t, { text: false, access: { image: true } })
+  const snapshot = await restricted.call("observe", { include: ["image"] })
+  assert.equal(
+    (await restricted.request("act", edit(snapshot.observationId, "forbidden"))).content[0].text,
+    "TEXT_NOT_GRANTED",
+  )
+  assert.equal(restricted.actions.length, 0)
+})
+
+test("details and since surface distinct public static text, never private or editable values", async (t) => {
+  const label = {
+    ...node,
+    role: "text",
+    name: "Expires",
+    description: "Expires",
+    editable: false,
+    clickable: false,
+  }
+  const h = await fixture(t, {
+    sample: (i) => ({
+      nodes: [
+        { ...label, ref: "static", text: i < 3 ? "1 day" : "5 days" },
+        { ...label, ref: "editor", editable: true, text: `private${i}` },
+        { ...label, ref: "hidden", visible: false, text: `private${i}` },
+        { ...label, ref: "redacted", sensitive: true, text: `private${i}` },
+        { ...label, ref: "unspecified", editable: undefined, text: `private${i}` },
+        { ...label, ref: "other", role: "group", text: `private${i}` },
+        { ...label, ref: "duplicate", text: label.name },
+      ],
+    }),
+  })
+  const plain = await h.call("observe")
+  assert(plain.nodes.every((n) => !("text" in n)))
+  const first = await h.call("observe", { controlDetails: true })
+  assert.equal(first.nodes[0].text, "1 day")
+  assert(first.nodes.slice(1).every((n) => !("text" in n)))
+  const changed = await h.call("wait", { since: first.observationId, timeoutMs: 0 })
+  assert.equal(changed.matched, true)
+  const next = await h.call("observe", { controlDetails: true })
+  assert.equal(next.nodes[0].text, "5 days")
+  const stable = await h.call("wait", { since: next.observationId, timeoutMs: 0 })
+  assert.equal(stable.code, "WAIT_TIMEOUT")
+  assert(!JSON.stringify([plain, first, changed, next, stable]).includes("private"))
+})
+
+const peerButton = { name: "Open", sibling: { name: "North" } }
+const row = { ...node, ref: "row", role: "group", windowId: 1, longClickable: true }
+const title = { ...node, ref: "title", name: "North", parent: "row", windowId: 1 }
+const openNorth = { ...button, ref: "open", parent: "row", windowId: 1 }
+
+test("only a direct public sibling qualifies, including after row reorder", async (t) => {
+  const h = await fixture(t, {
+    sample: (i) => {
+      const rows = [
+        [row, title, { ...openNorth, ref: `n${i}` }],
+        [
+          { ...row, ref: "b", longClickable: false },
+          { ...title, ref: "s", name: "South", parent: "b" },
+          { ...openNorth, ref: "other", parent: "b" },
+        ],
+      ]
+      return { nodes: (i % 2 ? rows : rows.reverse()).flat() }
+    },
+  })
+  const v = await h.call("observe", { filter: { longClickable: true } })
+  assert.deepEqual(
+    v.nodes.map((n) => [n.ref, n.longClickable]),
+    [["row", true]],
+  )
+  const within = await h.call("observe", { filter: { name: "Open", within: { name: "North" } } })
+  assert.deepEqual(within.nodes, [])
+  const q = await h.sequence([
+    { op: "wait", until: peerButton },
+    { op: "tap", target: peerButton },
+  ])
+  assert.equal(q.ok, true)
+  assert.equal(q.steps[0].observation.nodes[0].windowId, undefined)
+  assert.equal(h.actions[0].action.target.ref, "n4")
+  assert.equal((await h.js('await device.tap({name:"Open",sibling:{name:"North"}})')).ok, true)
+  assert.equal(h.actions[1].action.target.ref, "n5")
+})
+
+test("sibling selectors stop on missing, private, ambiguous, cross-window or invalid rows", async (t) => {
+  for (const nodes of [
+    [row, openNorth],
+    [row, title],
+    [title, openNorth],
+    [{ ...row, sensitive: true }, title, openNorth],
+    [row, { ...title, visible: false }, openNorth],
+    [row, { ...title, sensitive: true }, openNorth],
+    [row, title, { ...title, ref: "repeat" }, openNorth],
+    [row, title, openNorth, { ...openNorth, ref: "repeat" }],
+    [row, title, { ...openNorth, windowId: 2 }],
+    [{ ...row, parent: "title" }, title, openNorth],
+    [row, title, { ...openNorth, ref: "title" }],
+    [row, title, { ...node, parent: "row", ref: "nest" }, { ...openNorth, parent: "nest" }],
+  ]) {
+    const h = await fixture(t, { sample: () => ({ nodes }) })
+    assert.equal((await h.sequence([{ op: "tap", target: peerButton }])).ok, false)
+    assert.equal(h.actions.length, 0)
+  }
+  const h = await fixture(t, { sample: () => ({ nodes: [row, openNorth] }) })
+  const absent = await h.request("wait", { gone: peerButton, timeoutMs: 0 })
+  assert.equal(absent.content[0].text, "TARGET_NOT_FOUND")
+  for (const target of [
+    { sibling: { name: "North" } },
+    { ...peerButton, within: { name: "group" } },
+    { name: "Open", sibling: { name: " " } },
+    { name: "Open", sibling: { ref: "a" } },
+  ]) {
+    assert.equal((await h.sequence([tap, { op: "tap", target }])).code, "INVALID_ARGUMENT")
+  }
+  assert.equal(h.actions.length, 0)
+})
+
+test("remainingSteps lets JS save a verified checkpoint without repeating writes", async (t) => {
+  const h = await fixture(t)
+  const split = await h.js(`
+    while(device.remainingSteps>=3) {
+      await device.observe()
+      await device.tap({name:"Open"})
+      await device.wait({until:{name:"Open"}})
+      state.position=(state.position??0)+1
+    }
+    return device.remainingSteps`)
+  assert.equal(split.ok, true)
+  assert.equal(split.value, 0)
+  assert.equal(split.steps.length, 24)
+  const after = await h.js("await device.observe();return [state.position,device.remainingSteps]")
+  assert.deepEqual(after.value, [8, 23])
+  assert.equal(h.actions.length, 8)
+  assert.equal((await h.js("device.remainingSteps=99")).code, "SCRIPT_ERROR")
+  const overflow = await h.js("state.position=99;for(let i=0;i<25;i++)await device.observe()")
+  assert.equal(overflow.code, "STEP_LIMIT")
+  assert.equal(overflow.failedStep, 25)
+  assert.match(overflow.hint, /not saved/)
+  assert.deepEqual((await h.js("return [state.position,device.remainingSteps]")).value, [8, 24])
+  assert.equal(h.actions.length, 8)
+})
+
+test("containing selects a visible ancestor, never the label or an arbitrary match", async (t) => {
+  const menu = { ...openNorth, ref: "menu", name: "", parent: undefined }
+  const group = { ...node, windowId: 1, ref: "container", parent: "menu" }
+  const label = { ...title, parent: "container", clickable: false }
+  const target = { clickable: true, containing: { name: "North" } }
+  const h = await fixture(t, {
+    sample: (i) => ({
+      nodes: [
+        { ...menu, ref: `row${i}` },
+        { ...group, parent: `row${i}` },
+        label,
+        { ...button, ref: "unrelated" },
+      ],
+    }),
+  })
+  const q = await h.sequence([
+    { op: "wait", until: target },
+    { op: "tap", target },
+  ])
+  assert.equal(q.ok, true)
+  assert.deepEqual(
+    q.steps[0].observation.nodes.map((n) => n.ref),
+    ["row1"],
+  )
+  assert.equal(h.actions[0].action.target.ref, "row2")
+  for (const [nodes, code, truncated = false] of [
+    [[menu, { ...group, clickable: true }, label], "AMBIGUOUS_TARGET"],
+    [[menu, group, label, { ...title, ref: "repeat" }], "AMBIGUOUS_TARGET"],
+    [[menu, group, { ...label, sensitive: true }], "TARGET_NOT_FOUND"],
+    [[menu, { ...group, visible: false }, label], "INCOMPLETE_TREE"],
+    [[{ ...menu, windowId: 2 }, group, label], "INCOMPLETE_TREE"],
+    [[{ ...menu, parent: "container" }, group, label], "INCOMPLETE_TREE"],
+    [[menu, group, label], "INCOMPLETE_TREE", true],
+    [[{ ...menu, clickable: false }, group, { ...label, clickable: true }], "TARGET_NOT_FOUND"],
+  ]) {
+    const bad = await fixture(t, { sample: () => ({ nodes, truncated }) })
+    const result = await bad.sequence([{ op: "tap", target }])
+    assert.equal(result.code, code)
+    assert.equal(bad.actions.length, 0)
+  }
+  for (const extra of [
+    { within: { name: "menu" } },
+    { sibling: { name: "other" } },
+    { containing: { name: "North", id: "x" } },
+  ]) {
+    assert.equal(
+      (await h.sequence([tap, { op: "tap", target: { ...target, ...extra } }])).code,
+      "INVALID_ARGUMENT",
+    )
+  }
+  assert.equal(h.actions.length, 1)
+})
+
+test("a timed out wait invalidates the previous reference and suggests a new read", async (t) => {
+  const h = await fixture(t)
+  const first = await h.call("observe")
+  const result = await h.js('await device.wait({until:{name:"missing"},timeoutMs:0})')
+  assert.equal(result.code, "WAIT_TIMEOUT")
+  assert.match(result.hint, /previous observation/)
+  const act = await h.request("act", {
+    observationId: first.observationId,
+    actionId: "expired",
+    action: { type: "tap", target: { ref: first.nodes[0].ref } },
+  })
+  assert.equal(act.content[0].text, "STALE_OBSERVATION")
+  assert.equal(h.actions.length, 0)
+})
+
+test("Android can insert once from a bound IME without exposing its identity or requiring an AX editor", async (t) => {
+  const reads = []
+  const h = await fixture(t, {
+    ime: true,
+    access: { image: true },
+    read: (r) => reads.push(r.include),
+    sample: () => ({
+      imeConnectionId: "private-id",
+      nodes: [{ ...button, ref: "b" }],
+      truncated: true,
+    }),
+  })
+  for (const image of [true, false]) {
+    const v = await h.call("observe", image ? { include: ["image"] } : {})
+    assert.equal(v.imeReady, true)
+    assert.equal(JSON.stringify(v).includes("private-id"), false)
+    assert.equal(v.nodes === undefined, image)
+    const result = await h.call("act", {
+      observationId: v.observationId,
+      actionId: `write${image}`,
+      action: { type: "typeText", text: "abc" },
+    })
+    assert.equal(result.status, "dispatched")
+  }
+  assert.equal(h.actions.length, 2)
+  assert.deepEqual(h.actions[0].action, { type: "typeText", text: "abc" })
+  assert.deepEqual(reads, [
+    ["nodes", "image", "ime"],
+    ["nodes", "ime"],
+    ["nodes", "ime"],
+  ])
+})
+test("An IME connection does not authorize replacing, clearing, submitting or pressing a key", async (t) => {
+  const h = await fixture(t, {
+    ime: true,
+    access: { image: true },
+    sample: () => ({ imeConnectionId: "a" }),
+  })
+  for (const action of [
+    { type: "replaceText", text: "abc" },
+    { type: "clearText" },
+    { type: "submit" },
+    { type: "keyboard.press", version: "1", params: { key: "Enter" } },
+  ]) {
+    const v = await h.call("observe", { include: ["image"] })
+    assert.equal(v.imeReady, true)
+    const r = await h.request("act", {
+      observationId: v.observationId,
+      actionId: action.type,
+      action,
+    })
+    assert.equal(r.content[0].text, "EDITOR_NOT_OBSERVED")
+  }
+  assert.equal(h.actions.length, 0)
+})
+test("No implicit IME grant through filters, conflicting focus, sensitive fields, lack of permission or legacy runtimes", async (t) => {
+  for (const [opts, nodes, query] of [
+    [
+      {},
+      [
+        { ...button, ref: "b" },
+        { ...field, ref: "f" },
+      ],
+      { filter: { name: "Open" } },
+    ],
+    [
+      {},
+      [
+        { ...field, ref: "a" },
+        { ...field, ref: "b" },
+      ],
+      {},
+    ],
+    [{}, [{ ...field, ref: "a", sensitive: true }], {}],
+    [{}, [{ ...field, ref: "a", enabled: false }], {}],
+    [{ text: false }, [], {}],
+    [{ ime: false }, [], {}],
+    [{ platform: "ios" }, [], {}],
+  ]) {
+    const h = await fixture(t, {
+      ime: true,
+      ...opts,
+      sample: () => ({ nodes, imeConnectionId: "hidden" }),
+    })
+    const v = await h.call("observe", query)
+    assert.equal(v.imeReady, undefined)
+    const r = await h.request("act", {
+      observationId: v.observationId,
+      actionId: "wrong",
+      action: { type: "typeText", text: "abc" },
+    })
+    assert.equal(r.isError, true)
+    assert.equal(h.actions.length, 0)
+  }
+})
+test("An editor switch during an Android image capture invalidates the whole observation", async (t) => {
+  const h = await fixture(t, {
+    ime: true,
+    access: { image: true },
+    sample: (i) => ({ imeConnectionId: `connection${i}` }),
+  })
+  const v = await h.call("observe", { include: ["image"] })
+  assert.equal(v.actionable, false)
+  assert.equal(v.code, "UI_CHANGED")
+  assert.equal(v.imeReady, undefined)
+  assert.equal(h.actions.length, 0)
+})
+
+const cursorType = { op: "typeText", text: "plain" }
+const cursorKey = { op: "keyboard.press", version: "1", params: { key: "Enter" } }
+const movingField = (i) => ({
+  ...field,
+  ref: `f${i}`,
+  package: "org.test",
+  windowId: 17,
+  bounds: [0, 0, 30 + i, 40],
+})
+
+test("cursor uses one exposed frame once, then refreshes after writing across relayout", async (t) => {
+  for (const js of [true, false]) {
+    const h = await fixture(t, { keyboard, sample: (i) => ({ nodes: [movingField(i)] }) })
+    const result = js
+      ? await h.js(
+          'await device.view(); await device.typeText("plain"); await device.press("Enter")',
+        )
+      : await h.sequence([{ op: "observe" }, cursorType, cursorKey])
+    assert.equal(result.ok, true, result.code)
+    assert.deepEqual(
+      h.actions.map((x) => x.observationId),
+      ["o1", "o2"],
+    )
+    const targeted = await h.sequence([type, enter])
+    assert.equal(targeted.ok, true, targeted.code)
+  }
+})
+
+test("changed window, identity or ambiguous relayout stops the key after typing", async (t) => {
+  for (const nodes of [
+    (i) => [{ ...movingField(i), windowId: i }],
+    (i) => [{ ...movingField(i), package: `app${i}` }],
+    (i) => [{ ...movingField(i), id: `q${i}` }],
+    (i) => [{ ...movingField(i), id: undefined }],
+    (i) => [movingField(i), { ...movingField(8), focused: false }],
+  ]) {
+    const h = await fixture(t, { keyboard, sample: (i) => ({ nodes: nodes(i) }) })
+    const r = await h.sequence([cursorType, cursorKey])
+    assert.equal(r.code, "EDITOR_CHANGED")
+    assert.equal(r.lastDispatchedStep, 1)
+    assert.equal(h.actions.length, 1)
+    assert.equal(r.readError, undefined)
+  }
+})
+
+test("a partial Android tree can expose a cursor but cannot prove selector uniqueness", async (t) => {
+  const h = await fixture(t, {
+    keyboard,
+    textActions: ["ui.setText"],
+    sample: () => ({ truncated: true }),
+  })
+  const r = await h.js('await device.replaceText("test");await device.press("Enter")')
+  assert.equal(r.ok, true, r.code)
+  for (const step of [type, enter, tap])
+    assert.equal((await h.sequence([step])).code, "INCOMPLETE_TREE")
+  assert.deepEqual(
+    h.actions.map((x) => x.action.type),
+    ["ui.setText", "keyboard.press"],
+  )
+  const missing = await fixture(t)
+  assert.equal(
+    (await missing.sequence([tap, { op: "replaceText", text: "new" }])).code,
+    "UNSUPPORTED_ACTION",
+  )
+  assert.equal(missing.actions.length, 0)
+})
+
+test("bound Android connection permits insertion only and stays private", async (t) => {
+  const h = await fixture(t, {
+    keyboard,
+    ime: true,
+    textActions: ["ui.setText"],
+    sample: (i) => ({
+      truncated: true,
+      nodes: [{ ...button, ref: `b${i}` }],
+      imeConnectionId: `private-${i}`,
+    }),
+  })
+  const r = await h.js(
+    'await device.observe();await device.typeText("plain");await device.typeText("more")',
+  )
+  assert.equal(r.code, "EDITOR_CHANGED")
+  assert.equal(r.lastDispatchedStep, 2)
+  assert.equal(JSON.stringify(r).includes("private-"), false)
+  assert.equal((await h.sequence([cursorKey])).code, "NO_FOCUSED_EDITOR")
+  assert.equal((await h.js('await device.replaceText("all")')).code, "NO_FOCUSED_EDITOR")
+  assert.deepEqual(
+    h.actions.map((x) => x.observationId),
+    ["o1"],
+  )
+  for (const options of [
+    { text: false },
+    {
+      sample: () => ({
+        nodes: [{ ...field, sensitive: true, ref: "f" }],
+        imeConnectionId: "private",
+      }),
+    },
+  ]) {
+    const no = await fixture(t, { ime: true, ...options })
+    assert.equal((await no.sequence([cursorType])).ok, false)
+    assert.equal(no.actions.length, 0)
+  }
+})
+
+test("read failure reports the dispatched prefix without retry", async (t) => {
+  const h = await fixture(t, { sample: (i) => ({ truncated: i > 1 }) })
+  const r = await h.sequence([tap, { op: "observe", settleMs: 50 }, tap])
+  assert.equal(r.readError, "INCOMPLETE_TREE")
+  assert.equal(r.lastDispatchedStep, 1)
+  assert.equal(r.failedStep, 2)
+  assert.equal(r.steps[0].status, "dispatched")
+  assert.equal(h.actions.length, 1)
 })

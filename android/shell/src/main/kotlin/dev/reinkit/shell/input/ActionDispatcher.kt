@@ -90,7 +90,13 @@ internal class ActionDispatcher(
         dispatching()
         if (nodeAction) {
             val scoped = params.deepCopy().apply { addProperty("surfaceId", view.surface.id) }
-            val outcome = if (method == "ui.rules.set") ui.setRules(epoch, scoped) else ui.invoke(method, scoped)
+            val ime = view.ime
+            val outcome =
+                when {
+                    method == "ui.rules.set" -> ui.setRules(epoch, scoped)
+                    method == "typeText" && ime != null -> ui.commitIme(ime, scoped)
+                    else -> ui.invoke(method, scoped)
+                }
             if (outcome["ok"]?.asBoolean == false) throw Rejection(outcome["code"]?.asString ?: "UI_REJECTED")
         } else {
             input.execute(if (method == "input.hideKeyboard") "input.back" else method, params, view.surface, checkActive)

@@ -567,8 +567,9 @@ test("window metadata gates keyboard dismissal; absence requires complete eviden
     windows: async () => ({
       complete,
       windows: [
-        { windowId: 4, focused: true },
-        { windowId: 5, ime: true },
+        { windowId: 4, type: 1, active: true, focused: true },
+        { windowId: 5, type: 2, ime: true },
+        { windowId: 8, type: 3, layer: 2, bounds: [0, 0, 10, 20] },
       ],
     }),
   })
@@ -586,12 +587,97 @@ test("window metadata gates keyboard dismissal; absence requires complete eviden
   for (const key of ["__proto__", "power", "paste", 4])
     assert((await act("k", { type: "pressKey", key })).isError)
   assert.equal(counts().acquired, 0)
+  assert(!("windowSummary" in (await read())))
   complete = true
-  assert((await read({ context: true })).context.keyboardVisible)
+  const details = await read({ context: true })
+  assert(details.context.keyboardVisible)
+  assert.equal(details.context.windows.length, 3)
+  assert(!("windowSummary" in details))
   assert.equal((await act("k", { type: "hideKeyboard" })).structuredContent.status, "dispatched")
   assert.deepEqual(writes[0].params, { imeId: 5, focusId: 4 })
+  const plain = await read()
+  assert.deepEqual(plain.windowSummary, {
+    application: 1,
+    system: 1,
+    active: "application",
+    keyboardVisible: true,
+  })
+  assert(!("context" in plain || "imeReady" in plain))
+  assert.equal(
+    (await act("k", { type: "hideKeyboard" }, "next")).structuredContent.status,
+    "dispatched",
+  )
+  assert.deepEqual(writes[1].params, { imeId: 5, focusId: 4 })
   await read()
-  assert((await act("k", { type: "hideKeyboard" }, "next")).isError)
+  complete = false
+  assert(!("windowSummary" in (await read())))
+  assert((await act("k", { type: "hideKeyboard" }, "stale")).isError)
+  assert.equal(writes.length, 2)
+})
+
+test("Android defaults count windows without reading other trees or inferring a missing keyboard", async (t) => {
+  let reads = 0
+  let windows = [
+    { type: 1, windowId: 1 },
+    { type: 1, windowId: 2 },
+    { type: 3, windowId: 3, active: true },
+    { type: 4, windowId: 4 },
+  ]
+  const h = await harness(t, {
+    platform: "android",
+    windows: async () => {
+      reads++
+      if (!windows) throw new Error("unavailable")
+      return { complete: true, windows }
+    },
+  })
+  const skipped = await h.read({ context: false })
+  assert(!("windowSummary" in skipped))
+  assert.equal(
+    (await h.call("wait", { until: { name: "Missing" }, timeoutMs: 0 })).structuredContent.matched,
+    false,
+  )
+  assert.equal(reads, 0)
+  const plain = await h.read()
+  assert.deepEqual(plain.windowSummary, {
+    application: 2,
+    system: 1,
+    other: 1,
+    active: "system",
+    keyboardVisible: false,
+  })
+  assert.deepEqual(plain.nodes, skipped.nodes)
+  assert.equal(reads, 1)
+  windows = []
+  assert(!("windowSummary" in (await h.read())))
+  assert(
+    !(await h.call("wait", { keyboardVisible: false, timeoutMs: 0 })).structuredContent.matched,
+  )
+  windows = undefined
+  assert.deepEqual((await h.read()).nodes, skipped.nodes)
+  assert(!("windowSummary" in (await h.read())))
+  assert((await h.call("observe", { context: true })).isError)
+})
+
+test("a visible keyboard with ambiguous focus never authorizes dismissal", async (t) => {
+  const h = await harness(t, {
+    platform: "android",
+    session: {
+      describe: async () => androidProfile(),
+      observe: async () => ({ ...view, observationId: "k", nodes: [{ ...row, windowId: 4 }] }),
+    },
+    windows: async () => ({
+      complete: true,
+      windows: [
+        { type: 1, windowId: 4, focused: true },
+        { type: 1, windowId: 6, focused: true },
+        { type: 2, windowId: 5, ime: true },
+      ],
+    }),
+  })
+  assert.equal((await h.read()).windowSummary.keyboardVisible, true)
+  assert.equal((await h.act("k", { type: "hideKeyboard" })).content[0].text, "KEYBOARD_NOT_VISIBLE")
+  assert.equal(h.counts().acquired, 0)
 })
 
 test("pinch is bounded and releases both contacts, semantic scrolling requires a visible scrollable ref", async (t) => {

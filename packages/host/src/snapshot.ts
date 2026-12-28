@@ -115,12 +115,14 @@ export async function captureView(
   session: DeviceSession & { bracketSnapshot?: BracketSnapshot },
   signal: AbortSignal,
   region?: Region,
+  ime = false,
+  compact?: boolean,
 ) {
-  const main = { surfaceId: "main" }
+  const main = { surfaceId: "main", ...(compact !== undefined ? { compact } : {}) }
   signal.throwIfAborted()
   const before = await session.observe({
     ...main,
-    include: ["nodes", "image"],
+    include: ime ? ["nodes", "image", "ime"] : ["nodes", "image"],
     maxImageBytes: 8 * 1024 * 1024,
   })
   signal.throwIfAborted()
@@ -142,7 +144,7 @@ export async function captureView(
   if (!before.image || before.image.mimeType !== "image/png")
     throw new SnapshotError("SNAPSHOT_UNAVAILABLE")
   const [view, bytes] = await Promise.all([
-    session.observe(main),
+    session.observe(ime ? { ...main, include: ["nodes", "ime"] } : main),
     session.readBlob(before.image.blobId),
   ])
   signal.throwIfAborted()
@@ -156,7 +158,7 @@ export async function captureView(
     throw new SnapshotError("GEOMETRY_CHANGED")
   const agreement = bracket ? bracket(view.observationId) : layout(before) === layout(view)
   const partial = typeof agreement === "object" ? agreement : undefined
-  const stable = agreement !== false
+  const stable = agreement !== false && (!ime || before.imeConnectionId === view.imeConnectionId)
   const { data, ...size } = projectImage(bytes, before, region)
   return {
     view:

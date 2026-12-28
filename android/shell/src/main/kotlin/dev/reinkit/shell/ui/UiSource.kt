@@ -6,9 +6,11 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.reinkit.core.ImeBinding
 import dev.reinkit.core.UiEventIdentity
 import dev.reinkit.core.UiSelector
 import dev.reinkit.core.uiDelta
@@ -68,6 +70,7 @@ internal class UiSource(
         return result(true).apply {
             for (key in listOf("ime", "app", "editor")) addProperty(key, app[key]?.asBoolean == true)
             addProperty("shell", shell.active)
+            addProperty("nativeCompact", if (get("app").asBoolean) app["nativeCompact"]?.asBoolean == true else shell.active)
         }
     }
 
@@ -130,6 +133,59 @@ internal class UiSource(
             "shell" -> if (connect()) shell.nodes.invoke(method, p) else result(false, "AUTOMATION_UNAVAILABLE")
             else -> result(false, "STALE_NODE")
         }
+    }
+
+    private fun focusedWindow(): Int? {
+        val snapshot = invoke("ui.windows", JsonObject())
+        if (snapshot["truncated"]?.asBoolean != false) return null
+        val window =
+            snapshot.getAsJsonArray("windows").map { it.asJsonObject }.singleOrNull { it["focused"].asBoolean } ?: return null
+        return window["windowId"].asInt.takeIf {
+            window["active"].asBoolean && window["type"].asInt == AccessibilityWindowInfo.TYPE_APPLICATION
+        }
+    }
+
+    // Read-only, including when an old companion does not understand ime.observe.
+    fun currentIme(): String? =
+        try {
+            callApp("ime.observe", JsonObject())["imeConnectionId"]?.asString
+        } catch (_: Exception) {
+            null
+        }
+
+    // Bracket the tree/image with the same connection. Never infer it from keyboard visibility.
+    fun observeIme(
+        nodes: JsonArray,
+        before: String,
+    ): ImeBinding? {
+        if (nodes.size() == 0) return null
+        val state = callApp("ime.observe", JsonObject())
+        if (state["imeConnectionId"]?.asString != before) return null
+        val root = nodes[0].asJsonObject
+        if (root["sensitive"].asBoolean || nodes.any { it.asJsonObject.run { get("focused").asBoolean && get("sensitive").asBoolean } }) {
+            return null
+        }
+        val window = root["windowId"].asInt
+        if (state["package"] != root["package"] || window != focusedWindow()) return null
+        val editors = nodes.map { it.asJsonObject }.filter { it["focused"].asBoolean && it["editable"].asBoolean }
+        if (editors.size > 1 ||
+            editors.any {
+                it["sensitive"].asBoolean || !it["visible"].asBoolean || !it["enabled"].asBoolean ||
+                    it["windowId"].asInt != window || it["package"] != state["package"]
+            }
+        ) {
+            return null
+        }
+        return ImeBinding(before, window)
+    }
+
+    fun commitIme(
+        binding: ImeBinding,
+        params: JsonObject,
+    ): JsonObject {
+        if (binding.windowId != focusedWindow()) return result(false, "STALE_EDITOR")
+        params.addProperty("imeConnectionId", binding.id)
+        return callApp("ime.commitObserved", params)
     }
 
     fun observe(surfaceId: String): JsonArray {
@@ -196,38 +252,32 @@ internal class UiSource(
         p: JsonObject,
     ): JsonObject {
         val wait = method == "ui.wait" || method == "ui.stable"
+        val compact = p["compact"]
+        require(compact == null || (compact.isJsonPrimitive && compact.asJsonPrimitive.isBoolean))
         val selector = if (method == "ui.find" || method == "ui.wait") UiSelector(p.getAsJsonObject("selector") ?: JsonObject()) else null
         val deadline = SystemClock.elapsedRealtime() + (p["timeoutMs"]?.asLong ?: 2500L).coerceIn(0, 8000)
         var previous: JsonArray? = null
         var changed = SystemClock.elapsedRealtime()
         do {
             val read = JsonObject()
-            for (k in listOf("backend", "surfaceId", "allWindows")) if (p.has(k)) read.add(k, p[k])
+            for (k in listOf("backend", "surfaceId", "allWindows", "compact")) if (p.has(k)) read.add(k, p[k])
             val result = access("ui.tree", read)
             val nodes = result.getAsJsonArray("nodes")
             if (nodes != null) {
-                var rows = selector?.select(nodes) ?: nodes.map { it.asJsonObject }
-                if (p["compact"]?.asBoolean ==
-                    true
-                ) {
-                    rows =
-                        rows.filter {
-                            it["visible"].asBoolean && (it["role"].asString != "group" || it["name"].asString.isNotEmpty())
-                        }
-                }
-                val selected = JsonArray().apply { rows.forEach { add(it) } }
+                if (compact != null && result["compact"] != compact) return result(false, "UNSUPPORTED_TREE_MODE")
+                val selected = if (selector == null) nodes else JsonArray().apply { selector.select(nodes).forEach { add(it) } }
                 if (method == "ui.stable") {
                     val now = SystemClock.elapsedRealtime()
                     if (previous != selected) changed = now
                     previous = selected
                     if (now - changed >= (p["quietMs"]?.asLong ?: 300L).coerceIn(50, 5000) && !result["truncated"].asBoolean) return result
                 } else if (!wait ||
-                    if (p["gone"]?.asBoolean == true) rows.isEmpty() && !result["truncated"].asBoolean else rows.isNotEmpty()
+                    if (p["gone"]?.asBoolean == true) selected.size() == 0 && !result["truncated"].asBoolean else selected.size() > 0
                 ) {
                     if (p.has("known")) {
                         result.remove("nodes")
                         result.add("delta", uiDelta(selected, p.getAsJsonArray("known")))
-                    } else {
+                    } else if (selector != null) {
                         result.add("nodes", selected)
                     }
                     return result

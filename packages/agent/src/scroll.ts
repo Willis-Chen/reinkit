@@ -47,9 +47,16 @@ export async function scrollTo(
   for (;;) {
     if (signal.aborted) return finish("cancelled", "SCROLL_STOPPED")
     if (performance.now() >= deadline) return stop("SCROLL_TIMEOUT")
-    const view = steps === 0 ? initial.view : await session.observe({ surfaceId: "main" })
+    const view =
+      steps === 0
+        ? initial.view
+        : await session.observe({
+            surfaceId: "main",
+            ...(initial.view.compact !== undefined ? { compact: initial.view.compact } : {}),
+          })
     if (
       !view.nodes?.length ||
+      view.compact !== initial.view.compact ||
       view.truncated ||
       (initial.platform === "android" && view.truncated !== false)
     )
