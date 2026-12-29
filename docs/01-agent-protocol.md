@@ -89,7 +89,7 @@
 | `.codex-plugin/plugin.json:6–44` | Interrupt、SubagentStop、Stop 钩子调用 turn_ended。不要把它计为普通设备操作工具 |
 | `.mcp.json:43,52` 与侧边调研时的工具说明 | 配置指向 Codex Computer Use.app 和 browser、computer 两类表面。工具说明给出持久 JS 会话与 cua API。此处未跟踪原生服务的实际通信或清理行为 |
 
-**接入方式。** 独立 stdio 可在原有工具之上选择 `--sequence`、`--cua` 或同时开启。由宿主预先限定客户端的目标和权限。直接使用模型 API 的程序也可以调用 SDK。
+**接入方式。** 独立 stdio 默认提供单步工具，可加 `--cua` 使用 JS 连续操作。由宿主预先限定客户端的目标和权限。直接使用模型 API 的程序也可以调用 SDK。
 
 ```mermaid
 flowchart LR

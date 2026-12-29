@@ -185,7 +185,7 @@ CUA 等 macOS 辅助功能客户端可直接在窗口布局中按设备读取当
 
 ### 用 MCP 接入设备
 
-已有 Coding Agent 可安装 [ReinKit GUI Skill](docs/21-gui-skill.md)，通过结构化 MCP 或纯视觉操作单机与设备墙。指南包含安装、加载、按需组合 sequence 与 CUA、单机搜索和设备换位后分机操作示例。
+已有 Coding Agent 可安装 [ReinKit GUI Skill](docs/21-gui-skill.md)，通过结构化 MCP 或纯视觉操作单机与设备墙。指南包含安装、加载、单步与 CUA 脚本的选择、单机搜索和设备换位后分机操作示例。
 
 可直接使用 Monitor 的「MCP」面板。也可以在 `make init` 后，由可信宿主给 MCP 客户端配置以下 stdio 启动命令。示例中的设备须替换为操作员选定且已启动 Runtime 的目标。
 
@@ -196,7 +196,7 @@ node packages/agent/dist/server.js --stdio --control --image emulator-5554
 
 只需查看时用 `--view` 替换 `--control`。需要输入时改用 `--text`。截图另行授权，移除 `--image` 就只返回控件。完整画面可能含敏感信息。截图使用各端独立的 `display.snapshot`，无需投屏、视频驱动或 FFmpeg。客户端先用 `device` 列举和连接，再用 `observe` 看、`act` 操作。独立 stdio 还可给指定设备加 `--app 目标 应用`，例如 `--app emulator-5554 dev.example.demo`，放在最后的设备清单前。Android 和 iOS 模拟器可增加受限 `app` 工具，鸿蒙只显示获准的可见包名。只读默认 4 个工具，控制或文本默认 6 个，增加应用工具后分别为 5 或 7 个。Android 定向链接还需 `--link`。Android 独立 stdio 可另加 `--rotation 目标` 读写方向配置，写入需控制授权，设置在断开后仍保留。Monitor 不开放应用管理或方向配置。两端都可在 `observe` 取局部图、在 `act` 按列表查找，在 `wait` 等待键盘显隐。每台设备支持的操作以 `describe` 为准。详见[接入与验证](docs/19-mcp.md)和[三端能力矩阵](docs/20-mcp-matrix.md)。
 
-独立 stdio 可在模式和可选的 `--image` 后追加 `--sequence`，用一次调用依次等待、按最新控件点击和输入。追加 `--cua` 开启受限的 QuickJS 脚本及按设备保存的 JSON 状态。两项都默认关闭，均沿用原有权限。见[连续操作和 JS 示例](docs/19-mcp.md#连续操作和-js)。
+独立 stdio 可在授权模式和可选的 `--image` 后加 `--cua` 开启受限 QuickJS。移动端用 `device / observe / act / wait / js`。单步动作可直接读回结果，多步在一次脚本内完成，按设备保存 JSON 状态。脚本默认关闭，遵守原有授权。见[连续操作和 JS 示例](docs/19-mcp.md#连续操作和-js)。
 
 ### 从 TypeScript 打开会话
 

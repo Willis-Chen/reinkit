@@ -138,3 +138,84 @@ test("crop bounds are checked before decoding, invalid screen regions never open
     await assert.rejects(decodeVideoFrame(format, [idr], { crop }), /Invalid crop/)
   }
 })
+
+test("mobile still caps the longer edge after cropping, without enlarging a small region", async () => {
+  const { PNG } = await import("pngjs")
+  for (const [width, height] of [
+    [720, 1600],
+    [1600, 720],
+    [1440, 320],
+  ]) {
+    const png = new PNG({ width, height })
+    png.data.fill(255)
+    const source = PNG.sync.write(png)
+    assert(source.length < 2 * 1024 * 1024)
+    const sample = (region, edge) =>
+      captureView(
+        {
+          observe: async () => ({
+            surfaceId: "main",
+            width,
+            height,
+            geometryVersion: 1,
+            image: { blobId: "still", mimeType: "image/png" },
+          }),
+          readBlob: async () => source,
+        },
+        new AbortController().signal,
+        region,
+        false,
+        undefined,
+        edge,
+      )
+    const shot = await sample(undefined, 1440)
+    const actual = PNG.sync.read(shot.data)
+    assert.equal(Math.max(actual.width, actual.height), 1440)
+    assert.equal(actual.width * height, actual.height * width)
+    assert.deepEqual([shot.image.width, shot.image.height], [actual.width, actual.height])
+    if (width === 1440) assert.deepEqual(shot.data, source)
+    const area = { x: 22, y: 38, width: 256, height: 128 }
+    const crop = await sample(area, 1440)
+    assert.deepEqual(crop.image.region, area)
+    assert.deepEqual([crop.image.width, crop.image.height], [256, 128])
+    if (width === 1600) {
+      const native = await sample()
+      assert.deepEqual(native.data, source)
+      await assert.rejects(sample(undefined, 0), /INVALID_IMAGE_SIZE/)
+      const wide = { x: 20, y: 10, width: 1500, height: 250 }
+      const resized = await sample(wide, 1440)
+      assert.deepEqual(resized.image.region, wide)
+      assert.deepEqual([resized.image.width, resized.image.height], [1440, 240])
+    }
+  }
+})
+test("large mobile frames still respect the PNG byte budget after edge scaling", async () => {
+  const { PNG } = await import("pngjs")
+  const { randomFillSync } = await import("node:crypto")
+  const width = 1500,
+    height = 600
+  const png = new PNG({ width, height })
+  randomFillSync(png.data)
+  const source = PNG.sync.write(png)
+  assert(source.length > 2 * 1024 * 1024)
+  const shot = await captureView(
+    {
+      observe: async () => ({
+        surfaceId: "main",
+        width,
+        height,
+        geometryVersion: 1,
+        image: { blobId: "still", mimeType: "image/png" },
+      }),
+      readBlob: async () => source,
+    },
+    new AbortController().signal,
+    undefined,
+    false,
+    undefined,
+    1440,
+  )
+  assert(shot.data.length <= 2 * 1024 * 1024)
+  assert(shot.image.width * shot.image.height <= 480000)
+  assert(shot.image.width <= 1440)
+})

@@ -57,6 +57,7 @@ async function fixture(t, options = {}) {
       }
     },
     async readBlob() {
+      if (options.png) return Buffer.from(options.png, "base64")
       return Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
         "base64",
@@ -79,6 +80,10 @@ async function fixture(t, options = {}) {
         ...(await options.send?.(actions.length)),
       }
     },
+    async cancel({ actionId }) {
+      options.cancel?.(actionId)
+      return { actionId, status: "cancelled" }
+    },
     async wait({ actionId }) {
       return { actionId, status: "dispatched" }
     },
@@ -95,7 +100,7 @@ async function fixture(t, options = {}) {
       ["b", open],
     ]),
     options.text ?? true,
-    { sequence: true, cua: true, ...options.access },
+    { cua: true, ...options.access },
   )
   t.after(() => peer.close())
   let next = 0
@@ -112,7 +117,20 @@ async function fixture(t, options = {}) {
     request,
     call,
     js: (code, args = {}) => call("js", { code, ...args }),
-    sequence: (steps, args = {}) => call("sequence", { steps, ...args }),
+    steps: (steps, args = {}, id) =>
+      call(
+        "js",
+        {
+          code: `const views=[]
+        for(const step of ${JSON.stringify(steps)}) {
+          const result=await device.step(step)
+          views.push(step.op==="observe"||step.op==="wait" ? result : null)
+        }
+        return views`,
+          ...args,
+        },
+        id,
+      ),
     cancel: (requestId) =>
       peer.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } }),
   }
@@ -158,7 +176,7 @@ test("Android native tree mode is per read and follows since, verification and b
     nativeCompact: true,
     read: (r) => reads.push(r.compact),
   })
-  assert.equal((await h.call("describe")).constraints.nativeCompact, true)
+  assert.equal((await h.call("device", { op: "describe" })).constraints.nativeCompact, true)
   const expanded = await h.call("observe", { compact: false })
   assert.equal(expanded.compact, false)
   const change = await h.call("wait", { since: expanded.observationId, timeoutMs: 0 })
@@ -179,9 +197,9 @@ test("Android native tree mode is per read and follows since, verification and b
   assert.deepEqual(reads, [false, false, false, false, undefined, false, false])
   const js = await h.js("return (await device.view({compact:false})).compact")
   assert.equal(js.value, false)
-  const seq = await h.sequence([{ op: "observe", compact: true }, { op: "observe" }])
-  assert.equal(seq.steps[0].observation.compact, true)
-  assert(!("compact" in seq.steps[1].observation))
+  const batch = await h.steps([{ op: "observe", compact: true }, { op: "observe" }])
+  assert.equal(batch.value[0].compact, true)
+  assert(!("compact" in batch.value[1]))
   assert.deepEqual(reads.slice(7), [false, true, undefined])
 })
 
@@ -215,8 +233,8 @@ test("only published Android tree reads sample window metadata in programs", asy
     keyboardVisible: false,
   })
   assert.equal(reads, 1)
-  const seq = await h.sequence([tap, { op: "observe" }])
-  assert.deepEqual(seq.steps[1].observation.windowSummary, plain.value.windowSummary)
+  const batch = await h.steps([tap, { op: "observe" }])
+  assert.deepEqual(batch.value[1].windowSummary, plain.value.windowSummary)
   assert.equal(reads, 2)
   const other = await fixture(t, { windows, platform: "ios" })
   assert(!("windowSummary" in (await other.call("observe"))))
@@ -229,26 +247,34 @@ test("selector definitions resolve inside each tool without duplicating action b
     const { result } = await h.peer.receive({ jsonrpc: "2.0", id: 42, method: "tools/list" })
     const schema = (name) => result.tools.find((x) => x.name === name).inputSchema
     const selector = schema("observe").properties.filter
-    for (const name of ["wait", "sequence"]) {
-      const root = schema(name)
-      assert.deepEqual(root.$defs.selector, selector)
-      let count = 0
-      JSON.stringify(root, (key, value) => {
-        if (key === "$ref") {
-          assert(["#/$defs/selector", "#/$defs/scope"].includes(value))
-          assert(root.$defs[value.split("/").at(-1)])
-          count++
-        }
-        return value
-      })
-      assert(count >= 2)
-    }
-    const steps = schema("sequence").properties.steps.items.oneOf.flatMap(
-      (s) => s.properties.op.enum ?? [s.properties.op.const],
+    const root = schema("wait")
+    assert.deepEqual(root.$defs.selector, selector)
+    let count = 0
+    JSON.stringify(root, (key, value) => {
+      if (key === "$ref") {
+        assert(["#/$defs/selector", "#/$defs/scope"].includes(value))
+        assert(root.$defs[value.split("/").at(-1)])
+        count++
+      }
+      return value
+    })
+    assert(count >= 2)
+    assert.deepEqual(
+      result.tools.map((t) => t.name).sort(),
+      readOnly ? ["device", "js", "observe", "wait"] : ["act", "device", "js", "observe", "wait"],
     )
-    assert.equal(steps.includes("typeText"), !readOnly)
-    assert.equal(steps.includes("tap"), !readOnly)
-    assert(Buffer.byteLength(JSON.stringify(schema("sequence"))) < 5000)
+    const ops = schema("device").properties.op.enum
+    assert.equal(ops.includes("cancel"), !readOnly)
+    assert(ops.includes("describe") && ops.includes("js_reset"))
+    const removed = await h.peer.receive({
+      jsonrpc: "2.0",
+      id: 43,
+      method: "tools/call",
+      params: { name: "sequence", arguments: { targetId: "a", steps: [tap] } },
+    })
+    assert.equal(removed.error.code, -32602)
+    assert.equal(removed.error.message, "Unknown tool")
+    assert.equal(h.actions.length, 0)
   }
 })
 
@@ -256,7 +282,7 @@ test("script gestures require the same declared action and latest observation as
   const touch = ["tap", "input.longPress", "input.doubleTap", "input.back"]
   const h = await fixture(t, { touch })
   const limited = await fixture(t)
-  const profile = await h.call("describe")
+  const profile = await h.call("device", { op: "describe" })
   const press = { type: "longPress", target: { x: 0, y: 0 }, durationMs: 500 }
   for (const action of [press, { type: "doubleTap", target: press.target }, { type: "back" }]) {
     assert(profile.actions.includes(action.type))
@@ -294,7 +320,7 @@ test("unsupported Enter preserves the typed prefix and gives recovery guidance w
 
 test("mixed steps refresh every ref, issue separate queryable receipts and return a final view", async (t) => {
   const h = await fixture(t, { send: () => ({ status: "accepted" }) })
-  const result = await h.sequence([
+  const result = await h.steps([
     tap,
     focus,
     type,
@@ -308,12 +334,193 @@ test("mixed steps refresh every ref, issue separate queryable receipts and retur
     ["o1", "o3", "o5"],
   )
   assert.equal(h.actions[2].action.target.ref, "b5")
-  assert.equal(result.steps.at(-1).observation.observationId, "o6")
+  assert.equal(result.value.at(-1).observationId, "o6")
   assert.equal(new Set(h.actions.map((a) => a.actionId)).size, 3)
   for (const { actionId } of h.actions)
     assert.equal((await h.call("wait", { actionId })).status, "dispatched")
-  assert.equal((await h.sequence([tap, { ...tap, target: { ref: "b6" } }])).ok, false)
+  assert.equal((await h.steps([{ ...tap, target: { ref: "b6" } }, tap])).ok, false)
   assert.equal(h.actions.length, 3)
+})
+
+test("mobile JS gives a new target time to appear and only dispatches the freshly located ref", async (t) => {
+  let sent, firstRead
+  const h = await fixture(t, {
+    send: (i) => {
+      if (i === 1) sent = performance.now()
+    },
+    sample: (i) => {
+      if (i === 2) firstRead = performance.now()
+      return i < 3 ? {} : { nodes: [{ ...button, name: "Back", ref: "new" }] }
+    },
+  })
+  const r = await h.steps([tap, { op: "tap", target: { name: "Back" } }])
+  assert.equal(r.ok, true, r.code)
+  assert(firstRead - sent >= 95)
+  assert.equal(r.steps.length, 2)
+  assert.deepEqual(
+    h.actions.map((a) => a.action.target.ref),
+    ["b1", "new"],
+  )
+})
+
+test("repeated named taps refresh once each, including selectors with reordered fields", async (t) => {
+  const h = await fixture(t, {
+    sample: (i) => (i === 3 ? { nodes: [{ ...field, ref: "f3" }] } : {}),
+  })
+  const a = { op: "tap", target: { name: "Open", clickable: true } }
+  const b = { op: "tap", target: { clickable: true, name: "Open" } }
+  const r = await h.steps([a, b, a])
+  assert.equal(r.code, "TARGET_NOT_FOUND")
+  assert.deepEqual(
+    h.actions.map((a) => a.action.target.ref),
+    ["b1", "b2"],
+  )
+  assert.equal(r.lastDispatchedStep, 2)
+})
+
+test("repeat tap waits for an unfocused field but resolves a focused field just once", async (t) => {
+  const h = await fixture(t, {
+    sample: (i) => {
+      if (i === 2 || i === 4) return { nodes: [{ ...button, ref: "other" }] }
+      return { nodes: [{ ...field, ref: `f${i}`, focused: i > 1 }] }
+    },
+  })
+  const select = { op: "tap", target: { id: "q" } }
+  const r = await h.steps([select, select, select])
+  assert.equal(r.code, "TARGET_NOT_FOUND")
+  assert.equal(r.failedStep, 3)
+  assert.deepEqual(
+    h.actions.map((a) => a.action.target.ref),
+    ["f1", "f3"],
+  )
+})
+
+test("late focus is sampled before typing without extra script steps or an extra write", async (t) => {
+  for (const text of [type, { op: "typeText", text: "abc" }]) {
+    const h = await fixture(t, {
+      sample: (i) => (i === 2 ? { nodes: [{ ...field, ref: "idle", focused: false }] } : {}),
+    })
+    const r = await h.steps([tap, text])
+    assert.equal(r.ok, true, r.code)
+    assert.equal(r.steps.length, 2)
+    assert.deepEqual(
+      h.actions.map((a) => a.observationId),
+      ["o1", "o3"],
+    )
+  }
+})
+
+test("post-tap observe bridges an empty truncated frame and a bare root, never a filter miss", async (t) => {
+  const h = await fixture(t, {
+    sample: (i) =>
+      i === 2
+        ? { nodes: [], truncated: true }
+        : i === 3
+          ? { nodes: [{ ...node, role: "group", ref: "root" }] }
+          : {},
+  })
+  const r = await h.steps([
+    tap,
+    { op: "observe" },
+    tap,
+    { op: "observe", filter: { name: "Absent" } },
+  ])
+  assert.equal(r.ok, true, r.code)
+  assert.equal(r.value[1].observationId, "o4")
+  assert.equal(r.value[3].observationId, "o6")
+  assert.deepEqual(r.value[3].nodes, [])
+  assert.equal(h.actions.length, 2)
+})
+
+test("after a swipe JS follows moving bounds, ignores ref churn and uses only the last sample", async (t) => {
+  for (const next of [
+    "return (await device.observe()).observationId",
+    'await device.tap({name:"Open"})',
+  ]) {
+    const h = await fixture(t, {
+      touch: ["tap", "swipe"],
+      sample: (i) => {
+        const y = Math.min(i, 3) * 20
+        return {
+          width: 300,
+          height: 600,
+          nodes: [{ ...button, ref: `row${i}`, bounds: [20, y, 200, y + 18] }],
+        }
+      },
+    })
+    const r = await h.js(`
+      const {observationId}=await device.observe()
+      await device.act({observationId,action:{type:"swipe",start:{x:144,y:450},end:{x:144,y:120},durationMs:380}})
+      ${next}
+    `)
+    assert.equal(r.ok, true, r.code)
+    assert.equal(r.steps.length, 3)
+    assert.equal(r.steps[2].observationId, "o4")
+    if (next.startsWith("return")) assert.equal(r.value, "o4")
+    else assert.equal(h.actions[1].action.target.ref, "row4")
+  }
+})
+
+test("automatic pacing cannot turn an ambiguous or truncated target into a later write", async (t) => {
+  for (const [code, sample] of [
+    [
+      "AMBIGUOUS_TARGET",
+      {
+        nodes: [
+          { ...button, name: "Next", ref: "a" },
+          { ...button, name: "Next", ref: "b" },
+        ],
+      },
+    ],
+    ["INCOMPLETE_TREE", { nodes: [{ ...button, name: "Next", ref: "a" }], truncated: true }],
+  ]) {
+    const h = await fixture(t, {
+      sample: (i) =>
+        i === 2 ? sample : i > 2 ? { nodes: [{ ...button, name: "Next", ref: "later" }] } : {},
+    })
+    const r = await h.steps([tap, { op: "tap", target: { name: "Next" } }])
+    assert.equal(r.code, code)
+    assert.equal(h.actions.length, 1)
+  }
+})
+
+test("a missing focus times out with the original error, while explicit wait owns its own timeout", async (t) => {
+  let reads = 0
+  const h = await fixture(t, {
+    sample: (i) => {
+      reads++
+      return { nodes: [{ ...button, ref: `b${i}` }] }
+    },
+  })
+  const r = await h.steps([tap, { op: "typeText", text: "abc" }, tap])
+  assert.equal(r.code, "NO_FOCUSED_EDITOR")
+  assert.equal(r.lastDispatchedStep, 1)
+  assert.equal(r.failedStep, 2)
+  assert(reads > 2)
+  const before = reads
+  const wait = await h.steps([tap, { op: "wait", until: { name: "Absent" }, timeoutMs: 0 }, tap])
+  assert.equal(wait.code, "WAIT_TIMEOUT")
+  assert.equal(reads - before, 2)
+  assert.equal(h.actions.length, 2)
+})
+
+test("cancel during target polling keeps the first receipt and stops before dispatch", async (t) => {
+  const sampled = Promise.withResolvers()
+  const h = await fixture(t, {
+    sample: (i) => {
+      if (i === 2) sampled.resolve()
+    },
+  })
+  const result = h.steps([tap, { op: "tap", target: { name: "Pending" } }, tap], {}, "pace")
+  await sampled.promise
+  await setImmediate()
+  await h.cancel("pace")
+  const r = await result
+  assert.equal(r.code, "CANCELLED")
+  assert.equal(r.lastDispatchedStep, 1)
+  assert.equal(r.failedStep, 2)
+  assert.deepEqual(r.pending, [])
+  assert.equal(h.actions.length, 1)
 })
 
 test("ambiguity, incomplete data, stale observations, focus changes and unmet conditions stop writes", async (t) => {
@@ -343,7 +550,7 @@ test("ambiguity, incomplete data, stale observations, focus changes and unmet co
     ["WAIT_TIMEOUT", () => ({}), [{ op: "wait", until: { name: "absent" }, timeoutMs: 0 }, tap]],
   ]) {
     const h = await fixture(t, { sample })
-    assert.equal((await h.sequence(steps)).code, code)
+    assert.equal((await h.steps(steps)).code, code)
     assert.equal(h.actions.length, 0)
   }
 })
@@ -361,14 +568,14 @@ test("rejection, lost control, lost or mismatched receipt: no later steps or ret
         return response
       },
     })
-    const r = await h.sequence([tap, tap, tap])
+    const r = await h.steps([tap, tap, tap])
     assert.equal(r.failedStep, 2)
     assert.equal(r.steps[0].status, "dispatched")
     assert.deepEqual(r.pending, response?.status === "rejected" ? [] : [h.actions[1].actionId])
     assert.equal(h.actions.length, 2)
   }
   const h = await fixture(t, { revoke: true })
-  assert.equal((await h.sequence([tap, tap])).code, "CONTROL_LOST")
+  assert.equal((await h.steps([tap, tap])).code, "CONTROL_LOST")
   assert.equal(h.actions.length, 1)
 })
 test("cancel during acquisition fences late dispatch, cancel after send marks pending", async (t) => {
@@ -381,9 +588,10 @@ test("cancel during acquisition fences late dispatch, cancel after send marks pe
         return resume.promise
       },
     })
-    const result = h.call("sequence", { steps: [tap, tap] }, "run")
+    const result = h.steps([tap, tap], {}, "run")
     await ready.promise
     assert.equal((await h.request("device", { op: "reconnect" })).content[0].text, "PROGRAM_BUSY")
+    assert.equal((await h.request("device", { op: "js_reset" })).content[0].text, "PROGRAM_BUSY")
     await h.cancel("run")
     const r = await result
     assert.equal(r.code, "CANCELLED")
@@ -420,7 +628,7 @@ test("JS persistent JSON, loops, conditional writes, fresh observations, stale h
     ).code,
     "STALE_OBSERVATION",
   )
-  assert.equal((await h.call("js_reset")).reset, true)
+  assert.equal((await h.call("device", { op: "js_reset" })).reset, true)
   assert.equal((await h.js("return Object.keys(state)")).value.length, 0)
   assert.equal((await h.call("wait", { actionId: h.actions[0].actionId })).status, "dispatched")
 })
@@ -453,15 +661,15 @@ test("JS stops at unknown write, state is committed only on success", async (t) 
   assert.deepEqual(r.pending, [h.actions[0].actionId])
   assert.equal((await h.js("return state.n??0")).value, 0)
 })
-test("permissions and capability declarations apply to both tools and after reset", async (t) => {
+test("grants apply to device.step and named helpers even after reset", async (t) => {
   const h = await fixture(t, { access: { readOnly: true }, text: false })
-  assert.deepEqual((await h.call("describe")).program.steps, ["observe", "wait"])
-  assert.equal((await h.sequence([tap])).code, "CONTROL_NOT_GRANTED")
-  await h.call("js_reset")
+  assert.deepEqual((await h.call("device", { op: "describe" })).program.steps, ["observe", "wait"])
+  assert.equal((await h.steps([tap])).code, "CONTROL_NOT_GRANTED")
+  await h.call("device", { op: "js_reset" })
   assert.equal((await h.js('await device.tap({name:"Open"})')).code, "CONTROL_NOT_GRANTED")
   assert.equal((await h.js(picture)).code, "IMAGE_NOT_GRANTED")
   const c = await fixture(t, { text: false, platform: "ios" })
-  assert.equal((await c.sequence([tap, type])).code, "TEXT_NOT_GRANTED")
+  assert.equal((await c.steps([type, tap])).code, "TEXT_NOT_GRANTED")
   assert.equal((await c.js('await device.typeText({editable:true},"x")')).code, "TEXT_NOT_GRANTED")
   assert.equal(c.actions.length + h.actions.length, 0)
   const p = await fixture(t, { access: { image: true } })
@@ -472,10 +680,10 @@ test("permissions and capability declarations apply to both tools and after rese
     ["text", "image"],
   )
 })
-test("invalid preflight reports its position, no prefix is executed", async (t) => {
+test("invalid JS step reports its position, no suffix is executed", async (t) => {
   const h = await fixture(t)
-  const r = await h.sequence([tap, { op: "tap", target: { ref: "old" } }])
-  assert.equal(r.failedStep, 2)
+  const r = await h.steps([{ op: "tap", target: { ref: "old" } }, tap])
+  assert.equal(r.failedStep, 1)
   assert.deepEqual(r.steps, [])
   assert.deepEqual(h.actions, [])
 })
@@ -483,7 +691,7 @@ test("invalid preflight reports its position, no prefix is executed", async (t) 
 test("timed-out acquisition cannot dispatch late, shutdown fences queued JS", async (t) => {
   const resume = Promise.withResolvers()
   const h = await fixture(t, { acquire: () => resume.promise })
-  const result = await h.sequence([tap, tap], { timeoutMs: 30 })
+  const result = await h.steps([tap, tap], { timeoutMs: 30 })
   assert.equal(result.code, "PROGRAM_TIMEOUT")
   assert.deepEqual(result.pending, [])
   resume.resolve()
@@ -513,7 +721,7 @@ test("redacted Harmony editors need explicit acceptsText, never expose the value
         nodes: [{ ...field, sensitive: true, acceptsText, ref: `h${i}`, name: "hidden" }],
       }),
     })
-    const result = await h.sequence([{ op: "observe" }, type])
+    const result = await h.steps([{ op: "observe" }, type])
     assert.equal(result.ok, acceptsText)
     assert.doesNotMatch(JSON.stringify(result), /hidden/)
     assert.equal(h.actions.length, Number(acceptsText))
@@ -532,14 +740,7 @@ test("stdio opt-ins are discoverable, request cancellation works and EOF tears d
   // No observation, probe or device session is needed to test this transport.
   const server = spawn(
     process.execPath,
-    [
-      join(import.meta.dirname, "../dist/server.js"),
-      "--stdio",
-      "--view",
-      "--sequence",
-      "--cua",
-      "fixture",
-    ],
+    [join(import.meta.dirname, "../dist/server.js"), "--stdio", "--view", "--cua", "fixture"],
     { timeout: 10000 },
   )
   t.after(() => server.kill())
@@ -553,19 +754,7 @@ test("stdio opt-ins are discoverable, request cancellation works and EOF tears d
   send("notifications/initialized", {})
   send("tools/list", {}, 2)
   const tools = (await receive()).tools
-  assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "describe",
-    "device",
-    "js",
-    "js_reset",
-    "observe",
-    "sequence",
-    "wait",
-  ])
-  assert.doesNotMatch(
-    JSON.stringify(tools.find((t) => t.name === "sequence")),
-    /typeText|activate|tap|keyboard\.press/,
-  )
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["device", "js", "observe", "wait"])
   const call = (id, code) =>
     send("tools/call", { name: "js", arguments: { targetId: "fixture", code } }, id)
   call(3, "state.total=10")
@@ -591,7 +780,7 @@ test("Web profile limits raw actions and prevents stale cross-tab writes", async
   const program = (await h.call("describe")).program
   assert.deepEqual(program.steps, ["observe", "wait", "activate"])
   assert.deepEqual(program.jsActions, ["activate"])
-  assert.equal((await h.sequence([tap])).code, "UNSUPPORTED_ACTION")
+  assert.equal((await h.steps([tap])).code, "UNSUPPORTED_ACTION")
   const view = await h.call("observe")
   const code = `await device.act({observationId:"${view.observationId}", action:{type:"activate", target:{ref:"b2"}}})`
   assert.equal((await h.js(code, { surfaceId: "other" })).code, "STALE_OBSERVATION")
@@ -605,7 +794,7 @@ test("bounded output keeps earlier receipts and suppresses later writes", async 
     sample: (i) =>
       i === 2 ? { nodes: [{ ...button, ref: "big", name: "x".repeat(270000) }] } : {},
   })
-  const r = await h.sequence([tap, { op: "observe" }, tap])
+  const r = await h.steps([tap, { op: "observe" }, tap])
   assert.equal(r.code, "OUTPUT_LIMIT")
   assert.equal(r.failedStep, 2)
   assert.equal(r.steps[0].actionId, h.actions[0].actionId)
@@ -626,15 +815,15 @@ const enter = {
   params: { key: "Enter" },
 }
 const press = 'await device.press({editable:true},"Enter")'
-test("sequence and js send v1 Enter in the same editor with a fresh observation and queryable ID", async (t) => {
+test("device.step and device.press send v1 Enter in the same editor with a fresh observation and queryable ID", async (t) => {
   for (const js of [false, true]) {
     const h = await fixture(t, { keyboard })
-    assert((await h.call("describe")).program.steps.includes(enter.op))
+    assert((await h.call("device", { op: "describe" })).program.steps.includes(enter.op))
     const r = js
       ? await h.js(
           `await device.tap({name:"Open"}); await device.wait({until:{editable:true,focused:true}}); await device.typeText({editable:true},"Amazon"); ${press}; return await device.observe()`,
         )
-      : await h.sequence([tap, focus, { ...type, text: "Amazon" }, enter, { op: "observe" }])
+      : await h.steps([tap, focus, { ...type, text: "Amazon" }, enter, { op: "observe" }])
     assert.equal(r.ok, true)
     assert.deepEqual(
       h.actions.map((a) => a.observationId),
@@ -647,7 +836,7 @@ test("sequence and js send v1 Enter in the same editor with a fresh observation 
     })
     const { actionId } = r.steps[3]
     assert.equal((await h.call("wait", { actionId })).status, "dispatched")
-    assert.equal((js ? r.value : r.steps[4].observation).observationId, "o5")
+    assert.equal((js ? r.value : r.value[4]).observationId, "o5")
   }
 })
 
@@ -663,9 +852,9 @@ test("keyboard steps require text, declared v1 keys and valid params before exec
     ],
   ]) {
     const h = await fixture(t, options)
-    const result = await h.sequence([tap, enter])
+    const result = await h.steps([enter, tap])
     assert.equal(result.code, code)
-    assert.equal(result.failedStep, options.access?.readOnly ? 1 : 2)
+    assert.equal(result.failedStep, 1)
     assert.equal((await h.js(press)).code, code)
     assert.equal(h.actions.length, 0)
   }
@@ -676,7 +865,7 @@ test("keyboard steps require text, declared v1 keys and valid params before exec
     { target: { ref: "old" } },
     { params: { key: "Enter", code: 66 } },
   ])
-    assert.equal((await h.sequence([tap, { ...enter, ...change }])).ok, false)
+    assert.equal((await h.steps([{ ...enter, ...change }, tap])).ok, false)
   assert.equal(
     (
       await h.js(
@@ -691,7 +880,7 @@ test("keyboard steps require text, declared v1 keys and valid params before exec
 test("keyboard rechecks capability, unique focus and editor after typing", async (t) => {
   let count = 0
   const revoked = await fixture(t, { keyboard: () => (++count < 2 ? keyboard() : undefined) })
-  assert.equal((await revoked.sequence([type, enter, tap])).code, "UNSUPPORTED_ACTION")
+  assert.equal((await revoked.steps([type, enter, tap])).code, "UNSUPPORTED_ACTION")
   assert.equal(revoked.actions.length, 1)
   for (const js of [false, true]) {
     const h = await fixture(t, {
@@ -702,7 +891,7 @@ test("keyboard rechecks capability, unique focus and editor after typing", async
       ? await h.js(
           `await device.typeText({editable:true},"abc"); await device.wait({until:{focused:true}}); ${press}; await device.tap({name:"Open"})`,
         )
-      : await h.sequence([type, focus, enter, tap])
+      : await h.steps([type, focus, enter, tap])
     assert.equal(result.code, "EDITOR_CHANGED")
     assert.equal(h.actions.length, 1)
   }
@@ -710,7 +899,7 @@ test("keyboard rechecks capability, unique focus and editor after typing", async
     keyboard,
     sample: () => ({ nodes: [{ ...field, ref: "e", focused: false }] }),
   })
-  assert.equal((await h.sequence([enter])).code, "NO_FOCUSED_EDITOR")
+  assert.equal((await h.steps([enter])).code, "NO_FOCUSED_EDITOR")
   assert.equal(h.actions.length, 0)
 })
 
@@ -751,7 +940,7 @@ test("a rejected or uncertain key stops later writes, never translates to submit
       keyboard,
       send: (n) => (n === 2 ? { status, code: "CHECK_KEY" } : {}),
     })
-    const r = await h.sequence([type, enter, tap])
+    const r = await h.steps([type, enter, tap])
     assert.equal(r.failedStep, 2)
     assert.deepEqual(
       h.actions.map((a) => a.action.type),
@@ -775,7 +964,7 @@ test("scope follows visible ancestors after a reorder and rejects ambiguous desc
     }),
   })
   const target = { name: "Open", within: { id: "store", name: "North" } }
-  const result = await h.sequence([
+  const result = await h.steps([
     { op: "wait", until: target },
     { op: "tap", target },
     { op: "tap", target },
@@ -784,7 +973,8 @@ test("scope follows visible ancestors after a reorder and rejects ambiguous desc
   assert.equal(result.failedStep, 3)
   assert.equal(h.actions.length, 1)
   assert.equal(h.actions[0].action.target.ref, "north2")
-  assert.equal(result.steps[0].observation.nodes[0].id, undefined)
+  assert.equal(result.steps[0].observationId, "o1")
+  assert.equal(result.value, undefined)
 })
 
 test("invalid, cyclic and hidden scopes cannot select an arbitrary button", async (t) => {
@@ -802,7 +992,7 @@ test("invalid, cyclic and hidden scopes cannot select an arbitrary button", asyn
     { name: "Open", within: { ref: "box" } },
     { name: "Open", within: { name: "Store", within: { name: "Outer" } } },
   ]) {
-    assert.equal((await h.sequence([tap, { op: "tap", target }])).code, "INVALID_ARGUMENT")
+    assert.equal((await h.steps([{ op: "tap", target }, tap])).code, "INVALID_ARGUMENT")
   }
   for (let i = 0; i < 2; i++) {
     const v = await h.js("await device.tap({name:'Open',within:{name:'Store'}})")
@@ -821,51 +1011,44 @@ test("wait.since accepts a caller-visible digest across private reads only in it
     }),
   })
   const first = await h.call("observe")
-  const r = await h.sequence([tap, tap, { op: "wait", since: first.observationId }])
+  const r = await h.steps([tap, tap, { op: "wait", since: first.observationId }])
   assert.equal(r.ok, true)
-  assert.equal(r.steps.at(-1).observation.observationId, "o4")
-  const stale = await h.sequence([{ op: "wait", since: first.observationId }])
+  assert.equal(r.value.at(-1).observationId, "o4")
+  const stale = await h.steps([{ op: "wait", since: first.observationId }])
   assert.equal(stale.code, "STALE_OBSERVATION")
   const js = await h.js(
     "const v=await device.observe();await device.tap({name:'Open'});return (await device.wait({since:v.observationId})).observationId",
   )
   assert.equal(js.ok, true)
-  const replaced = await h.sequence([tap, { op: "observe" }, { op: "wait", since: js.value }])
+  const replaced = await h.steps([tap, { op: "observe" }, { op: "wait", since: js.value }])
   assert.equal(replaced.code, "STALE_OBSERVATION")
   assert.equal(replaced.failedStep, 3)
 })
 
-test("observations last preserves receipts and most recent successful read on failure", async (t) => {
+test("JS returns only selected fields and preserves prior receipts on failure", async (t) => {
   const h = await fixture(t)
-  const invalid = await h.request("sequence", { observations: "none", steps: [tap] })
-  assert.equal(invalid.structuredContent.code, "INVALID_ARGUMENT")
-  assert.equal(h.actions.length, 0)
-  const steps = [
-    { op: "observe" },
-    tap,
-    { op: "wait", until: { name: "Open" } },
-    { op: "tap", target: { name: "missing" } },
-  ]
-  const last = await h.sequence(steps, { observations: "last" })
+  const script =
+    'await device.observe(); await device.tap({name:"Open"}); const v=await device.observe();'
+  const success = await h.js(`${script}return v.nodes[0].name`)
+  assert.equal(success.value, "Open")
+  assert.equal(success.steps[2].observationId, "o3")
+  assert.equal(success.steps[2].observation, undefined)
+  const last = await h.js(`${script}await device.tap({name:"Missing"})`)
+  assert.equal(last.code, "TARGET_NOT_FOUND")
+  assert.equal(last.steps[1].actionId, h.actions.at(-1).actionId)
+  assert.equal(last.steps[2].observationId, "o6")
   assert.equal(last.failedStep, 4)
-  assert.equal(last.steps[0].observation, undefined)
-  assert.equal(last.steps[0].observationId, "o1")
-  assert.equal(last.steps[1].actionId, h.actions[0].actionId)
-  assert.equal(last.steps[2].observation.nodes[0].name, "Open")
-  assert.equal(last.steps[3].code, "TARGET_NOT_FOUND")
-  const all = await h.sequence(steps.slice(0, 3))
-  assert.ok(all.steps[0].observation)
-  assert.ok(all.steps[2].observation)
+  assert.equal(last.value, undefined)
 })
 
 test("settled program reads ignore rotating refs, reset on tree changes and do not replay", async (t) => {
   const h = await fixture(t, {
     sample: (i) => ({ nodes: [{ ...button, ref: `b${i}`, name: i <= 2 ? "Open" : "Ready" }] }),
   })
-  const r = await h.sequence([tap, { op: "observe", settleMs: 50 }])
+  const r = await h.steps([tap, { op: "observe", settleMs: 50 }])
   assert.equal(r.ok, true)
   assert.equal(h.actions.length, 1)
-  assert.equal(r.steps[1].observation.nodes[0].name, "Ready")
+  assert.equal(r.value[1].nodes[0].name, "Ready")
   assert(Number(r.steps[1].observationId.slice(1)) >= 4)
   const v = await h.js("return (await device.observe({settleMs:50})).nodes[0].name")
   assert.equal(v.value, "Ready")
@@ -880,7 +1063,7 @@ test("settle discards missing frames and restarts the quiet window without repla
       ? await h.js(
           'await device.tap({name:"Open"}); return (await device.observe({settleMs:50})).observationId',
         )
-      : await h.sequence([tap, { op: "observe", settleMs: 50 }])
+      : await h.steps([tap, { op: "observe", settleMs: 50 }])
     assert.equal(r.ok, true)
     assert.equal(r.steps.length, 2)
     assert.equal(h.actions.length, 1)
@@ -895,7 +1078,7 @@ test("persistent incomplete reads stop the program without another write or a pa
   const h = await fixture(t, {
     sample: () => ({ truncated: ++reads > 1 }),
   })
-  const r = await h.sequence([tap, { op: "observe", settleMs: 50 }, tap])
+  const r = await h.steps([tap, { op: "observe", settleMs: 50 }, tap])
   assert.equal(r.code, "INCOMPLETE_TREE")
   assert.equal(r.failedStep, 2)
   assert.match(r.hint, /without settleMs/)
@@ -912,7 +1095,7 @@ test("cancelling a settling read with a gap never dispatches the next step", asy
       return { nodes: [] }
     },
   })
-  const pending = h.call("sequence", { steps: [{ op: "observe", settleMs: 50 }, tap] }, "gap")
+  const pending = h.steps([{ op: "observe", settleMs: 50 }, tap], {}, "gap")
   await gap.promise
   await setImmediate()
   await h.cancel("gap")
@@ -925,12 +1108,12 @@ test("settle validates before writes, cannot sample images and stops on a contin
     sample: (i) => ({ nodes: [{ ...button, ref: `b${i}`, id: String(i) }] }),
   })
   for (const settleMs of [0, 49, 1001, 80.5, "100"]) {
-    const r = await h.sequence([tap, { op: "observe", settleMs }])
+    const r = await h.steps([{ op: "observe", settleMs }, tap])
     assert.equal(r.code, "INVALID_ARGUMENT")
   }
-  const img = await h.sequence([tap, { op: "observe", settleMs: 100, include: ["image"] }])
+  const img = await h.steps([{ op: "observe", settleMs: 100, include: ["image"] }, tap])
   assert.equal(img.ok, false)
-  const v = await h.sequence([{ op: "observe", settleMs: 50 }, tap])
+  const v = await h.steps([{ op: "observe", settleMs: 50 }, tap])
   assert.equal(v.code, "VIEW_UNSTABLE")
   assert.match(v.hint, /without settleMs/)
   assert.equal(h.actions.length, 0)
@@ -939,7 +1122,7 @@ test("settle validates before writes, cannot sample images and stops on a contin
 test("invalid calls give operation-specific syntax without reflecting rejected values", async (t) => {
   const h = await fixture(t)
   const selector = { ref: "private-marker" }
-  const v = await h.sequence([tap, { op: "tap", target: selector }])
+  const v = await h.steps([{ op: "observe" }, { op: "tap", target: selector }, tap])
   assert.equal(v.code, "INVALID_ARGUMENT")
   assert.equal(v.failedStep, 2)
   assert.match(v.hint, /within/)
@@ -976,11 +1159,11 @@ test("scoped settle restarts on a descendant change and returns the latest filte
       ? await h.js(
           `await device.tap({name:"Open"}); return device.observe(${JSON.stringify(options)})`,
         )
-      : await h.sequence([tap, { op: "observe", ...options }])
+      : await h.steps([tap, { op: "observe", ...options }])
     assert.equal(r.ok, true)
     assert.equal(h.actions.length, 1)
     assert.equal(r.steps.length, 2)
-    const view = js ? r.value : r.steps[1].observation
+    const view = js ? r.value : r.value[1]
     const frame = Number(view.observationId.slice(1))
     // The tap reads frame 1. Frame 3 changes the row, which must settle again.
     assert(frame >= 4)
@@ -994,10 +1177,10 @@ test("scoped settle restarts on a descendant change and returns the latest filte
 test("scoped wait.since ignores the clock and hidden changes across a private tap read", async (t) => {
   const h = await fixture(t, { sample: (i) => itemFrame(i) })
   const scope = { id: "item-a" }
-  const first = await h.sequence([{ op: "observe", scope }])
+  const first = await h.steps([{ op: "observe", scope }])
   assert.equal(first.ok, true)
   const since = first.steps[0].observationId
-  const r = await h.sequence([tap, { op: "wait", since, scope, timeoutMs: 0 }, tap])
+  const r = await h.steps([tap, { op: "wait", since, scope, timeoutMs: 0 }, tap])
   assert.equal(r.code, "WAIT_TIMEOUT")
   assert.equal(r.failedStep, 2)
   assert.equal(h.actions.length, 1)
@@ -1027,10 +1210,10 @@ test("wait.since rejects a global or differently scoped baseline before later wr
     [{ scope }, { scope: { id: "clock" } }],
   ]) {
     const h = await fixture(t, { sample: (i) => itemFrame(i) })
-    const first = await h.sequence([{ op: "observe", ...before }])
+    const first = await h.steps([{ op: "observe", ...before }])
     assert.equal(first.ok, true)
     const since = first.steps[0].observationId
-    const r = await h.sequence([{ op: "wait", since, ...after, timeoutMs: 0 }, tap])
+    const r = await h.steps([{ op: "wait", since, ...after, timeoutMs: 0 }, tap])
     assert.equal(r.code, "STALE_OBSERVATION")
     assert.equal(h.actions.length, 0)
   }
@@ -1046,14 +1229,14 @@ test("a scoped observation requires one visible anchor even if the filter matche
     const h = await fixture(t, {
       sample: () => ({ nodes: [...rows, { ...button, ref: "open" }] }),
     })
-    const r = await h.sequence([{ op: "observe", scope, filter: tap.target }, tap])
+    const r = await h.steps([{ op: "observe", scope, filter: tap.target }, tap])
     assert.equal(r.code, code)
     assert.equal(r.failedStep, 1)
     assert.equal(h.actions.length, 0)
   }
 })
 
-test("invalid comparison scopes stop sequence preflight before the first tap", async (t) => {
+test("invalid comparison scopes stop JS before the first tap", async (t) => {
   const h = await fixture(t, { access: { image: true } })
   const scope = { name: "Item A" }
   for (const step of [
@@ -1063,9 +1246,9 @@ test("invalid comparison scopes stop sequence preflight before the first tap", a
     { op: "observe", scope, include: ["nodes", "image"] },
     { op: "wait", scope, until: tap.target },
   ]) {
-    const r = await h.sequence([tap, step])
+    const r = await h.steps([step, tap])
     assert.equal(r.code, "INVALID_ARGUMENT")
-    assert.equal(r.failedStep, 2)
+    assert.equal(r.failedStep, 1)
   }
   assert.equal(h.actions.length, 0)
 })
@@ -1081,8 +1264,8 @@ test("a duplicate button added outside the scope only affects global position hi
     }),
   })
   const scope = { name: "Item A" }
-  const first = await h.sequence([{ op: "observe", scope }])
-  const r = await h.sequence([
+  const first = await h.steps([{ op: "observe", scope }])
+  const r = await h.steps([
     { op: "wait", scope, since: first.steps[0].observationId, timeoutMs: 0 },
   ])
   assert.equal(r.code, "WAIT_TIMEOUT")
@@ -1097,7 +1280,7 @@ test("a cycle under the requested anchor cannot become a scoped baseline", async
       ],
     }),
   })
-  const r = await h.sequence([{ op: "observe", scope: { name: "Item A" } }, tap])
+  const r = await h.steps([{ op: "observe", scope: { name: "Item A" } }, tap])
   assert.equal(r.code, "INCOMPLETE_TREE")
   assert.equal(h.actions.length, 0)
 })
@@ -1201,12 +1384,12 @@ test("only a direct public sibling qualifies, including after row reorder", asyn
   )
   const within = await h.call("observe", { filter: { name: "Open", within: { name: "North" } } })
   assert.deepEqual(within.nodes, [])
-  const q = await h.sequence([
+  const q = await h.steps([
     { op: "wait", until: peerButton },
     { op: "tap", target: peerButton },
   ])
   assert.equal(q.ok, true)
-  assert.equal(q.steps[0].observation.nodes[0].windowId, undefined)
+  assert.equal(q.value[0].nodes[0].windowId, undefined)
   assert.equal(h.actions[0].action.target.ref, "n4")
   assert.equal((await h.js('await device.tap({name:"Open",sibling:{name:"North"}})')).ok, true)
   assert.equal(h.actions[1].action.target.ref, "n5")
@@ -1228,7 +1411,7 @@ test("sibling selectors stop on missing, private, ambiguous, cross-window or inv
     [row, title, { ...node, parent: "row", ref: "nest" }, { ...openNorth, parent: "nest" }],
   ]) {
     const h = await fixture(t, { sample: () => ({ nodes }) })
-    assert.equal((await h.sequence([{ op: "tap", target: peerButton }])).ok, false)
+    assert.equal((await h.steps([{ op: "tap", target: peerButton }])).ok, false)
     assert.equal(h.actions.length, 0)
   }
   const h = await fixture(t, { sample: () => ({ nodes: [row, openNorth] }) })
@@ -1240,7 +1423,7 @@ test("sibling selectors stop on missing, private, ambiguous, cross-window or inv
     { name: "Open", sibling: { name: " " } },
     { name: "Open", sibling: { ref: "a" } },
   ]) {
-    assert.equal((await h.sequence([tap, { op: "tap", target }])).code, "INVALID_ARGUMENT")
+    assert.equal((await h.steps([{ op: "tap", target }, tap])).code, "INVALID_ARGUMENT")
   }
   assert.equal(h.actions.length, 0)
 })
@@ -1285,13 +1468,13 @@ test("containing selects a visible ancestor, never the label or an arbitrary mat
       ],
     }),
   })
-  const q = await h.sequence([
+  const q = await h.steps([
     { op: "wait", until: target },
     { op: "tap", target },
   ])
   assert.equal(q.ok, true)
   assert.deepEqual(
-    q.steps[0].observation.nodes.map((n) => n.ref),
+    q.value[0].nodes.map((n) => n.ref),
     ["row1"],
   )
   assert.equal(h.actions[0].action.target.ref, "row2")
@@ -1306,7 +1489,7 @@ test("containing selects a visible ancestor, never the label or an arbitrary mat
     [[{ ...menu, clickable: false }, group, { ...label, clickable: true }], "TARGET_NOT_FOUND"],
   ]) {
     const bad = await fixture(t, { sample: () => ({ nodes, truncated }) })
-    const result = await bad.sequence([{ op: "tap", target }])
+    const result = await bad.steps([{ op: "tap", target }])
     assert.equal(result.code, code)
     assert.equal(bad.actions.length, 0)
   }
@@ -1316,7 +1499,7 @@ test("containing selects a visible ancestor, never the label or an arbitrary mat
     { containing: { name: "North", id: "x" } },
   ]) {
     assert.equal(
-      (await h.sequence([tap, { op: "tap", target: { ...target, ...extra } }])).code,
+      (await h.steps([{ op: "tap", target: { ...target, ...extra } }, tap])).code,
       "INVALID_ARGUMENT",
     )
   }
@@ -1463,13 +1646,13 @@ test("cursor uses one exposed frame once, then refreshes after writing across re
       ? await h.js(
           'await device.view(); await device.typeText("plain"); await device.press("Enter")',
         )
-      : await h.sequence([{ op: "observe" }, cursorType, cursorKey])
+      : await h.steps([{ op: "observe" }, cursorType, cursorKey])
     assert.equal(result.ok, true, result.code)
     assert.deepEqual(
       h.actions.map((x) => x.observationId),
       ["o1", "o2"],
     )
-    const targeted = await h.sequence([type, enter])
+    const targeted = await h.steps([type, enter])
     assert.equal(targeted.ok, true, targeted.code)
   }
 })
@@ -1483,7 +1666,7 @@ test("changed window, identity or ambiguous relayout stops the key after typing"
     (i) => [movingField(i), { ...movingField(8), focused: false }],
   ]) {
     const h = await fixture(t, { keyboard, sample: (i) => ({ nodes: nodes(i) }) })
-    const r = await h.sequence([cursorType, cursorKey])
+    const r = await h.steps([cursorType, cursorKey])
     assert.equal(r.code, "EDITOR_CHANGED")
     assert.equal(r.lastDispatchedStep, 1)
     assert.equal(h.actions.length, 1)
@@ -1500,14 +1683,14 @@ test("a partial Android tree can expose a cursor but cannot prove selector uniqu
   const r = await h.js('await device.replaceText("test");await device.press("Enter")')
   assert.equal(r.ok, true, r.code)
   for (const step of [type, enter, tap])
-    assert.equal((await h.sequence([step])).code, "INCOMPLETE_TREE")
+    assert.equal((await h.steps([step])).code, "INCOMPLETE_TREE")
   assert.deepEqual(
     h.actions.map((x) => x.action.type),
     ["ui.setText", "keyboard.press"],
   )
   const missing = await fixture(t)
   assert.equal(
-    (await missing.sequence([tap, { op: "replaceText", text: "new" }])).code,
+    (await missing.steps([{ op: "replaceText", text: "new" }, tap])).code,
     "UNSUPPORTED_ACTION",
   )
   assert.equal(missing.actions.length, 0)
@@ -1530,7 +1713,7 @@ test("bound Android connection permits insertion only and stays private", async 
   assert.equal(r.code, "EDITOR_CHANGED")
   assert.equal(r.lastDispatchedStep, 2)
   assert.equal(JSON.stringify(r).includes("private-"), false)
-  assert.equal((await h.sequence([cursorKey])).code, "NO_FOCUSED_EDITOR")
+  assert.equal((await h.steps([cursorKey])).code, "NO_FOCUSED_EDITOR")
   assert.equal((await h.js('await device.replaceText("all")')).code, "NO_FOCUSED_EDITOR")
   assert.deepEqual(
     h.actions.map((x) => x.observationId),
@@ -1546,17 +1729,275 @@ test("bound Android connection permits insertion only and stays private", async 
     },
   ]) {
     const no = await fixture(t, { ime: true, ...options })
-    assert.equal((await no.sequence([cursorType])).ok, false)
+    assert.equal((await no.steps([cursorType])).ok, false)
     assert.equal(no.actions.length, 0)
   }
 })
 
 test("read failure reports the dispatched prefix without retry", async (t) => {
   const h = await fixture(t, { sample: (i) => ({ truncated: i > 1 }) })
-  const r = await h.sequence([tap, { op: "observe", settleMs: 50 }, tap])
+  const r = await h.steps([tap, { op: "observe", settleMs: 50 }, tap])
   assert.equal(r.readError, "INCOMPLETE_TREE")
   assert.equal(r.lastDispatchedStep, 1)
   assert.equal(r.failedStep, 2)
   assert.equal(r.steps[0].status, "dispatched")
   assert.equal(h.actions.length, 1)
+})
+
+test("mobile CUA device routes authorized operations without granting new control", async (t) => {
+  const h = await fixture(t)
+  const profile = await h.call("device", { op: "describe" })
+  for (const op of ["cancel", "describe", "js_reset"]) assert(profile.deviceOps.includes(op))
+  assert.equal((await h.request("device", { op: "describe", actionId: "x" })).isError, true)
+  assert.equal((await h.request("device", { op: "cancel" })).isError, true)
+  const ro = await fixture(t, { access: { readOnly: true }, text: false })
+  assert.equal((await ro.request("device", { op: "cancel", actionId: "x" })).isError, true)
+  assert.equal(
+    (await ro.request("device", { op: "cancel" })).content[0].text,
+    "CONTROL_NOT_GRANTED",
+  )
+  const plain = await fixture(t, { access: { cua: false } })
+  const { result } = await plain.peer.receive({ jsonrpc: "2.0", method: "tools/list", id: 51 })
+  assert.deepEqual(result.tools.map((x) => x.name).sort(), [
+    "act",
+    "cancel",
+    "describe",
+    "device",
+    "observe",
+    "wait",
+  ])
+  assert.equal((await plain.request("device", { op: "js_reset" })).isError, true)
+  assert.equal((await plain.call("describe")).program, undefined)
+})
+test("device cancel uses the same target ledger as wait and survives a JS state reset", async (t) => {
+  const seen = []
+  const h = await fixture(t, { cancel: (id) => seen.push(id) })
+  const write = await h.js('state.n=1; await device.tap({name:"Open"})')
+  const { actionId } = write.steps[0]
+  assert.equal((await h.call("device", { op: "js_reset" })).reset, true)
+  assert.equal((await h.call("wait", { actionId })).status, "dispatched")
+  assert.equal(
+    (await h.request("device", { op: "cancel", actionId, targetId: "b" })).content[0].text,
+    "ACTION_UNKNOWN",
+  )
+  assert.equal(
+    (await h.request("device", { op: "cancel", actionId: "unseen" })).content[0].text,
+    "ACTION_UNKNOWN",
+  )
+  assert.deepEqual(seen, [])
+  assert.equal((await h.call("device", { op: "cancel", actionId })).actionId, actionId)
+  assert.deepEqual(seen, [actionId])
+  assert.equal(h.actions.length, 1)
+})
+
+test("JS and act give gesture corrections without echo, then accept a swipe and read its result", async (t) => {
+  const h = await fixture(t, {
+    touch: ["tap", "swipe"],
+    sample: () => ({ width: 300, height: 600 }),
+  })
+  const profile = await h.call("device", { op: "describe" })
+  assert(profile.program.jsActions.includes("scroll"))
+  for (const [type, hint] of [
+    ["swipe", /start:.*end:.*durationMs/],
+    ["scroll", /forward.*backward/],
+  ]) {
+    const { observationId } = await h.call("observe")
+    const input = { observationId, action: { type, direction: "private-marker" } }
+    const r = await h.js(`await device.act(${JSON.stringify(input)})`)
+    assert.equal(r.code, "INVALID_ARGUMENT")
+    assert.match(r.hint, hint)
+    assert(!JSON.stringify(r).includes("private-marker"))
+    const s = await h.request("act", { ...input, actionId: `bad-${type}` })
+    assert.equal(s.isError, true)
+    assert.match(s.structuredContent.hint, hint)
+    assert(!JSON.stringify(s).includes("private-marker"))
+  }
+  assert.equal(h.actions.length, 0)
+  const r = await h.js(`const {observationId}=await device.observe()
+    await device.act({observationId,action:{type:"swipe",start:{x:144,y:450},end:{x:144,y:120},durationMs:380}})
+    return (await device.observe()).nodes[0].name`)
+  assert.equal(r.value, "Open")
+  assert.equal(h.actions.length, 1)
+  const { observationId } = await h.call("observe")
+  const out = await h.call("act", {
+    observationId,
+    actionId: "with-read",
+    action: { type: "tap", target: { x: 1, y: 1 } },
+    readBack: true,
+  })
+  assert.equal(out.observation.nodes[0].name, "Open")
+  assert.equal(h.actions.length, 2)
+})
+
+test("brief JS returns the script value and only the last usable observation, keeping receipts for clients", async (t) => {
+  const h = await fixture(t, { access: { brief: true } })
+  const r = await h.request("js", {
+    code: 'await device.tap({name:"Open"}); const v=await device.observe(); return v.nodes.length',
+  })
+  const summary = JSON.parse(r.content[0].text)
+  assert.deepEqual(summary, {
+    targetId: "a",
+    ok: true,
+    ops: ["tap", "observe"],
+    observationId: "o2",
+    value: 2,
+  })
+  assert.deepEqual(r.structuredContent, summary)
+  const steps = r._meta["reinkit/steps"]
+  assert.equal(steps[0].actionId, h.actions[0].actionId)
+  assert.equal(steps[1].observationId, "o2")
+  assert(!r.content[0].text.includes(steps[0].actionId))
+  const view = await h.js("return device.observe()")
+  assert.equal(view.value.observationId, "o3")
+  assert(!("observationId" in view))
+  const written = await h.js('await device.observe(); await device.tap({name:"Open"})')
+  assert.deepEqual(written.ops, ["observe", "tap"])
+  assert(!("observationId" in written))
+  const single = await h.call("observe")
+  assert.equal(single.observationId, "o6")
+  const fail = await h.request("js", {
+    code: 'await device.tap({name:"Open"}); await device.step({op:"invalid"})',
+  })
+  assert.equal(fail.structuredContent.failedStep, 2)
+  assert.equal(fail.structuredContent.steps[0].actionId, h.actions[2].actionId)
+  assert.equal(fail._meta, undefined)
+})
+test("brief mobile images use text and PNG blocks together for both observe and JS", async (t) => {
+  const h = await fixture(t, { access: { brief: true, image: true } })
+  const direct = await h.request("observe", { include: ["image"] })
+  const r = await h.request("js", { code: picture })
+  for (const out of [direct, r]) {
+    assert.equal(out.structuredContent, undefined)
+    assert.deepEqual(
+      out.content.map((x) => x.type),
+      ["text", "image"],
+    )
+    assert.equal(out.content[1].mimeType, "image/png")
+    assert(out.content[1].data)
+    const data = JSON.parse(out.content[0].text)
+    assert.equal((data.value ?? data.image).source, "display.snapshot")
+    assert.equal(data.image.space, "image")
+    assert.equal(data.image.observationId, data.observationId)
+    assert.equal(data.image.actionable, true)
+  }
+  assert.equal(r._meta["reinkit/steps"][0].op, "observe")
+})
+test("a rejected stale selector is rechecked once without replaying or continuing", async (t) => {
+  for (const [nodes, count] of [
+    [[{ ...button, ref: "new", clickable: false }], 1],
+    [[{ ...button, name: "Other", ref: "other" }], 0],
+    [
+      [
+        { ...button, ref: "x" },
+        { ...button, ref: "y" },
+      ],
+      2,
+    ],
+  ]) {
+    let reads = 0
+    const h = await fixture(t, {
+      access: { brief: true },
+      read: () => reads++,
+      sample: (i) => (i === 2 ? { nodes } : {}),
+      send: () => ({ status: "rejected", code: "STALE_NODE" }),
+    })
+    const result = await h.steps([tap, tap])
+    assert.equal(result.code, "STALE_NODE")
+    assert.equal(result.failedStep, 1)
+    assert.deepEqual(result.pending, [])
+    assert.equal(result.steps[0].actionId, h.actions[0].actionId)
+    assert.deepEqual(result.steps[0].recheck, {
+      observationId: "o2",
+      matches: count,
+      ...(count === 1 ? { ref: "new", enabled: true, clickable: false } : {}),
+    })
+    assert.equal(reads, 2)
+    assert.equal(h.actions.length, 1)
+  }
+})
+test("stale recovery does not alter raw coordinates, raw refs, text, unknown receipts or incomplete observations", async (t) => {
+  for (const [code, response, n] of [
+    [
+      'const v=await device.observe();await device.act({observationId:v.observationId,action:{type:"tap",target:{x:0,y:0}}})',
+      {},
+      1,
+    ],
+    [
+      'const v=await device.observe();await device.act({observationId:v.observationId,action:{type:"tap",target:{ref:"b1"}}})',
+      {},
+      1,
+    ],
+    ['await device.typeText("a")', {}, 1],
+    ['await device.tap({name:"Open"})', { status: "unknown" }, 1],
+    ['await device.tap({name:"Open"})', { injected: true }, 1],
+    ['await device.tap({name:"Open"})', {}, 2],
+  ]) {
+    let reads = 0
+    const h = await fixture(t, {
+      read: () => reads++,
+      sample: (i) => (i === 2 ? { truncated: true } : {}),
+      send: () => ({ status: "rejected", code: "STALE_NODE", ...response }),
+    })
+    const result = await h.js(code)
+    assert.equal(result.code, "STALE_NODE")
+    assert.equal(result.steps.at(-1).recheck, undefined)
+    assert.equal(reads, n)
+    assert.equal(h.actions.length, 1)
+    assert.deepEqual(result.pending, response.status === "unknown" ? [h.actions[0].actionId] : [])
+  }
+})
+test("clickable false alone does not reject an enabled selector tap", async (t) => {
+  const h = await fixture(t, {
+    sample: () => ({ nodes: [{ ...button, clickable: false, ref: "b" }] }),
+  })
+  const r = await h.steps([tap])
+  assert.equal(r.ok, true)
+  assert.equal(h.actions[0].action.target.ref, "b")
+})
+
+test("brief CUA maps a cropped PNG once, even if JS discards the frame", async (t) => {
+  const h = await fixture(t, {
+    access: { image: true, brief: true },
+    // A 4 by 8 PNG over an 8 by 16 screen.
+    png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAICAYAAADeM14FAAAAIUlEQVR4AV3BwREAMAiAMMr+O1ufHsmbxSEhISEhISHxARjQBAxrGGegAAAAAElFTkSuQmCC",
+    sample: () => ({ width: 8, height: 16 }),
+  })
+  const shot = await h.request("js", {
+    code: 'await device.observe({include:["image"],region:{x:2,y:4,width:4,height:8}});return 1',
+  })
+  const { image, value } = JSON.parse(shot.content[0].text)
+  assert.equal(value, 1)
+  assert.equal(image.actionable, true)
+  assert.deepEqual([image.width, image.height], [2, 4])
+  assert.deepEqual(image.region, { x: 2, y: 4, width: 4, height: 8 })
+  const { observationId, space } = image
+  const action = { type: "tap", target: { x: 1, y: 3 } }
+  const r = await h.js(`return device.act(${JSON.stringify({ observationId, space, action })})`)
+  assert.equal(r.ok, true)
+  assert.deepEqual(h.actions[0].action.target, { x: 4, y: 10 })
+  const retry = await h.request("act", { actionId: "late", observationId, space, action })
+  assert.equal(retry.content[0].text, "STALE_OBSERVATION")
+  assert.equal(h.actions.length, 1)
+})
+test("a later read cannot lend its ID to an earlier PNG", async (t) => {
+  const h = await fixture(t, { access: { image: true, brief: true } })
+  const r = await h.request("js", {
+    code: 'await device.observe({include:["image"]}); await device.observe()',
+  })
+  const { image, observationId } = JSON.parse(r.content[0].text)
+  assert.equal(image.actionable, false)
+  assert.notEqual(image.observationId, observationId)
+  for (const [id, why] of [
+    [image.observationId, "STALE_OBSERVATION"],
+    [observationId, "NO_IMAGE"],
+  ]) {
+    const result = await h.request("act", {
+      actionId: `id-${id}`,
+      observationId: id,
+      space: "image",
+      action: { type: "tap", target: { x: 0, y: 0 } },
+    })
+    assert.equal(result.content[0].text, why)
+  }
+  assert.equal(h.actions.length, 0)
 })

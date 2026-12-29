@@ -45,11 +45,13 @@ function layout(view: Observation) {
 }
 
 const maxOutput = 2 * 1024 * 1024
+const maxInputEdge = 16384
 
 // Crop only complete pixels. Keep the actual footprint for image-space touches.
 function projectImage(
   bytes: Uint8Array,
   view: Observation,
+  maxEdge: number,
   region?: Region,
 ): { data: Buffer; width: number; height: number; region?: Region } {
   const png = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -64,11 +66,12 @@ function projectImage(
     throw new SnapshotError("INVALID_IMAGE")
   const w = png.readUInt32BE(16),
     h = png.readUInt32BE(20)
-  if (!w || !h || w > 16384 || h > 16384 || w * h > 16000000)
+  if (!w || !h || w > maxInputEdge || h > maxInputEdge || w * h > 16000000)
     throw new SnapshotError("IMAGE_TOO_LARGE")
   if (Math.abs(w * view.height - h * view.width) > Math.max(view.width, view.height))
     throw new SnapshotError("GEOMETRY_CHANGED")
-  if (!region && png.length <= maxOutput) return { data: png, width: w, height: h }
+  if (!region && Math.max(w, h) <= maxEdge && png.length <= maxOutput)
+    return { data: png, width: w, height: h }
   const sx = w / view.width,
     sy = h / view.height
   const x = region ? Math.ceil((region.x * w) / view.width) : 0,
@@ -97,11 +100,14 @@ function projectImage(
       }
       return { data: PNG.sync.write(dest, { deflateLevel: 3 }), width, height, ...footprint }
     }
-    if (region) {
-      const crop = pack(1)
-      if (crop.data.length <= maxOutput) return crop
+    // Cap the requested footprint, not the full screen behind a small crop.
+    // Both passes sample the native image to avoid compounding scale errors.
+    const scale = Math.min(1, maxEdge / Math.max(cw, ch))
+    if (region || scale < 1) {
+      const projected = pack(scale)
+      if (projected.data.length <= maxOutput) return projected
     }
-    const reduced = pack(Math.min(1, Math.sqrt(480000 / (cw * ch))))
+    const reduced = pack(Math.min(scale, Math.sqrt(480000 / (cw * ch))))
     if (reduced.data.length <= maxOutput) return reduced
   } catch {
     throw new SnapshotError("INVALID_IMAGE")
@@ -117,7 +123,9 @@ export async function captureView(
   region?: Region,
   ime = false,
   compact?: boolean,
+  maxEdge = maxInputEdge,
 ) {
+  if (!Number.isSafeInteger(maxEdge) || maxEdge < 1) throw new SnapshotError("INVALID_IMAGE_SIZE")
   const main = { surfaceId: "main", ...(compact !== undefined ? { compact } : {}) }
   signal.throwIfAborted()
   const before = await session.observe({
@@ -159,7 +167,7 @@ export async function captureView(
   const agreement = bracket ? bracket(view.observationId) : layout(before) === layout(view)
   const partial = typeof agreement === "object" ? agreement : undefined
   const stable = agreement !== false && (!ime || before.imeConnectionId === view.imeConnectionId)
-  const { data, ...size } = projectImage(bytes, before, region)
+  const { data, ...size } = projectImage(bytes, before, maxEdge, region)
   return {
     view:
       partial && view.nodes

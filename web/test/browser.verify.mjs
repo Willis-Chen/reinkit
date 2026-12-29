@@ -956,7 +956,7 @@ test("programs pin a focused editor even when a same-name replacement has identi
     },
     { profile: open.profile },
   )
-  const peer = new DeviceMcp(new Map([["web", binding]]), true, { sequence: true, cua: true })
+  const peer = new DeviceMcp(new Map([["web", binding]]), true, { cua: true })
   t.after(() => peer.close())
   const { init, call } = rpc((r) => peer.receive(r))
   await init()
@@ -965,12 +965,13 @@ test("programs pin a focused editor even when a same-name replacement has identi
     { op: "wait", until: field },
     { op: "typeText", target: field, text: "probe" },
   ]
-  for (const mode of ["sequence", "js"]) {
+  const script = (list) => `for(const step of ${JSON.stringify(list)}) await device.step(step)`
+  for (const mode of ["step", "helper"]) {
     replace = true
     const v = await call(
-      mode,
-      mode === "sequence"
-        ? { steps }
+      "js",
+      mode === "step"
+        ? { code: script(steps) }
         : {
             code: "const field={editable:true,focused:true};await device.wait({until:field});await device.typeText(field,'probe')",
           },
@@ -981,15 +982,15 @@ test("programs pin a focused editor even when a same-name replacement has identi
   }
   for (const filter of [undefined, field]) {
     replace = true
-    const read = await call("sequence", { steps: [{ op: "observe", filter }, steps[1]] })
+    const read = await call("js", { code: script([{ op: "observe", filter }, steps[1]]) })
     assert.equal(read.code, "EDITOR_CHANGED")
     assert.equal(await page.locator("input").inputValue(), "")
   }
-  const v = await call("sequence", {
-    steps: [
+  const v = await call("js", {
+    code: script([
       ...steps,
       { op: "keyboard.press", version: "1", params: { key: "Backspace" }, target: field },
-    ],
+    ]),
   })
   assert.equal(v.ok, true)
   assert.equal(await page.locator("input").inputValue(), "prob")
@@ -1000,7 +1001,7 @@ test("web stdio opts into programs without granting text", { timeout: 25000 }, a
   const { url } = await fixture(t)
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL("../mcp.mjs", import.meta.url)), "--url", url, "--sequence", "--cua"],
+    [fileURLToPath(new URL("../mcp.mjs", import.meta.url)), "--url", url, "--cua"],
     { stdio: ["pipe", "pipe", "inherit"] },
   )
   t.after(() => {
@@ -1013,14 +1014,15 @@ test("web stdio opts into programs without granting text", { timeout: 25000 }, a
     return JSON.parse((await lines.next()).value)
   })
   const names = (await init()).map((x) => x.name)
-  for (const name of ["sequence", "js", "js_reset"]) assert(names.includes(name))
+  assert(!names.includes("sequence"))
+  for (const name of ["js", "js_reset"]) assert(names.includes(name))
   const profile = await call("describe")
   assert(!profile.program.steps.includes("typeText"))
   assert(!profile.program.steps.includes("keyboard.press"))
-  const first = await call("sequence", { steps: [{ op: "observe" }] })
-  assert(first.ok && first.steps[0].observation.nodes.length)
+  const first = await call("observe", {})
+  assert(first.nodes.length)
   const v = await call("js", { code: "return (await device.observe()).nodes.length" })
-  assert.equal(v.value, first.steps[0].observation.nodes.length)
+  assert.equal(v.value, first.nodes.length)
   const exit = once(child, "exit")
   child.stdin.end()
   assert.deepEqual(await exit, [0, null])

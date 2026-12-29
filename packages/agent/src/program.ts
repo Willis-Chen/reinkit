@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
+import { isDeepStrictEqual } from "node:util"
 import { Worker } from "node:worker_threads"
 import {
   type AgentAccess,
@@ -21,7 +23,7 @@ import {
 
 export const pixels = Symbol("image")
 export type Output = Input & { [pixels]?: Buffer }
-export type Modes = { sequence?: boolean; cua?: boolean }
+export type Modes = { cua?: boolean; brief?: boolean }
 
 export function errorCode(e: unknown) {
   return (
@@ -49,7 +51,22 @@ export const maxSteps = 24
 export const maxTime = 30000
 const textSteps = ["typeText", "replaceText", "keyboard.press"]
 const writes = ["tap", "activate", ...textSteps]
-const rawActions = ["activate", "tap", "swipe", "pointer.click", "back", "longPress", "doubleTap"]
+const rawActions = [
+  "activate",
+  "tap",
+  "swipe",
+  "pointer.click",
+  "back",
+  "longPress",
+  "doubleTap",
+  "home",
+  "recents",
+  "hideKeyboard",
+  "drag",
+  "scroll",
+  "pinch",
+  "pressKey",
+]
 
 function supportedKeys(actions: unknown, constraints: unknown) {
   if (
@@ -62,7 +79,7 @@ function supportedKeys(actions: unknown, constraints: unknown) {
   return constraints.keyboardKeys.filter(isKeyboardKey)
 }
 
-export function available(actions: string[], modes: Modes, constraints: unknown) {
+export function available(actions: string[], constraints: unknown) {
   const canPress = supportedKeys(actions, constraints).length > 0
   return {
     steps: [
@@ -70,17 +87,13 @@ export function available(actions: string[], modes: Modes, constraints: unknown)
       "wait",
       ...writes.filter((op) => (op === "keyboard.press" ? canPress : actions.includes(op))),
     ],
-    ...(modes.cua
-      ? {
-          jsActions: actions.filter((op) => rawActions.includes(op)),
-        }
-      : {}),
+    jsActions: actions.filter((op) => rawActions.includes(op)),
     maxSteps,
     maxTimeMs: maxTime,
   }
 }
 
-function validate(raw: unknown, access: AgentAccess, js: boolean): asserts raw is Input {
+function validate(raw: unknown, access: AgentAccess): asserts raw is Input & { op: string } {
   check(record(raw))
   const { op, target, text } = raw
   if (op === "observe" || op === "wait") {
@@ -117,9 +130,9 @@ function validate(raw: unknown, access: AgentAccess, js: boolean): asserts raw i
       )
     return
   }
-  if (js && op === "describe") return keys(raw, ["op"])
+  if (op === "describe") return keys(raw, ["op"])
   check(!access.readOnly, "CONTROL_NOT_GRANTED")
-  if (js && op === "act") {
+  if (op === "act") {
     keys(raw, ["op", "observationId", "action", "space"])
     id(raw.observationId)
     check(
@@ -151,42 +164,57 @@ function validate(raw: unknown, access: AgentAccess, js: boolean): asserts raw i
 type Invoke = (name: string, args: Input, run: Program) => Promise<Output>
 
 // Only fixed examples. Never echo selectors, text, source, or rejected arguments.
-function argumentHint(op: unknown, js: boolean) {
+export const swipeAction = "{type:'swipe',start:{x:x1,y:y1},end:{x:x2,y:y2},durationMs:380}"
+export const scrollAction = "{type:'scroll',direction:'forward',target:{ref}}"
+
+export function gestureHint(type: unknown) {
+  switch (type) {
+    case "swipe":
+      return (
+        "Swipe action: " +
+        swipeAction +
+        ". Use integer coordinates on the latest observation and durationMs 1–5000."
+      )
+    case "drag":
+      return "Drag action: {type:'drag',start:{x:x1,y:y1},end:{x:x2,y:y2},durationMs:600}. Use integer coordinates and durationMs 1–4400."
+    case "scroll":
+      return (
+        "Scroll action: " +
+        scrollAction +
+        ". Use forward or backward and a current scrollable node ref. For coordinates use swipe."
+      )
+    default:
+      return undefined
+  }
+}
+
+function argumentHint(op: unknown, action: unknown) {
   const selector =
     " Use exact selectors such as {name:'Label',within:{name:'Group'}}. No ref, index, text or coordinates in selectors."
   switch (op) {
     case "tap":
     case "activate":
-      return (js ? `await device.${op}(selector)` : `{op:'${op}',target:selector}`) + selector
+      return `await device.${op}(selector)${selector}`
     case "wait":
       return (
-        (js
-          ? "await device.wait({until:{name:'Label'},timeoutMs:3000})"
-          : "{op:'wait',until:{name:'Label'},timeoutMs:3000}") +
-        " Use exactly one of until, gone or since." +
+        "await device.wait({until:{name:'Label'},timeoutMs:3000}) Use exactly one of until, gone or since." +
         selector
       )
     case "observe":
       return (
-        (js
-          ? "await device.observe({filter:{clickable:true}})"
-          : "{op:'observe',filter:{clickable:true}}") +
-        " Use settleMs only with nodes, 50-1000." +
+        "await device.observe({filter:{clickable:true}}) Use settleMs only with nodes, 50-1000." +
         selector
       )
     case "replaceText":
     case "typeText":
-      return js
-        ? `await device.${op}(string) or await device.${op}(selector,string)`
-        : `{op:'${op}',text:string,target?:selector}`
+      return `await device.${op}(string) or await device.${op}(selector,string)`
     case "keyboard.press":
-      return js
-        ? "await device.press(key) or await device.press(selector,key)"
-        : "{op:'keyboard.press',version:'1',params:{key},target?:selector}"
+      return "await device.press(key) or await device.press(selector,key)"
     case "act":
-      return js
-        ? "Use device.act({observationId,action}) only for describe.program.jsActions. For selectors use device.activate(selector)."
-        : undefined
+      return (
+        gestureHint(action) ??
+        "Use device.act({observationId,action}) only for describe.program.jsActions. For selectors use device.activate(selector)."
+      )
     default:
       return undefined
   }
@@ -198,6 +226,45 @@ type Comparison = {
   compact: boolean | undefined
   signature: string
   local: { key: string; signature: string } | undefined
+}
+
+type LastWrite = { at: number; op: string; repeatTarget: unknown }
+
+// Only pace the first dependent read in this script. Never sleep after the
+// final write, between atomic actions or on top of an explicit wait.
+function intervalAfter(last: LastWrite, op: string, args: Input) {
+  if (op === "wait" || args.settleMs !== undefined) return 0
+  if (op === "tap" || op === "activate") {
+    const target = args.target
+    if (
+      op === last.op &&
+      record(target) &&
+      (target.name || target.id || target.containing || target.sibling) &&
+      isDeepStrictEqual(target, last.repeatTarget)
+    )
+      return 0
+  }
+  if (textSteps.includes(op)) {
+    if (textSteps.includes(last.op)) return 0
+    return 50
+  }
+  return ["swipe", "scroll", "drag", "pinch"].includes(last.op) ? 200 : 100
+}
+
+// During a navigation Android can expose an empty frame or just the root.
+// An empty filter result, on the other hand, may be exactly what was requested.
+function placeholder(nodes: unknown[]) {
+  const [root] = nodes
+  return (
+    !nodes.length ||
+    (nodes.length === 1 &&
+      record(root) &&
+      root.role === "group" &&
+      !root.name &&
+      !root.clickable &&
+      !root.editable &&
+      !root.scrollable)
+  )
 }
 
 export class Program {
@@ -217,8 +284,8 @@ export class Program {
   private bytes = 0
   private comparison?: Comparison
   private current: Input | undefined
-  private validating: number | undefined
   private attempted: unknown
+  private previous?: LastWrite
 
   constructor(
     private readonly targetId: string,
@@ -226,6 +293,7 @@ export class Program {
     private readonly access: AgentAccess,
     private readonly invoke: Invoke,
     timeout: unknown = 15000,
+    private readonly mobile = true,
   ) {
     check(
       typeof timeout === "number" &&
@@ -276,7 +344,6 @@ export class Program {
   }
 
   async run(args: Input, states: Map<string, string>) {
-    const js = args.code !== undefined
     const { targetId, steps, controller } = this
     const timer = setTimeout(
       () => controller.abort(new ToolError("PROGRAM_TIMEOUT")),
@@ -290,30 +357,28 @@ export class Program {
     try {
       const output = await Promise.race([
         stopped,
-        js
-          ? this.script(args.code, states.get(targetId) ?? "{}")
-          : this.sequence(args.steps, args.observations),
+        this.script(args.code, states.get(targetId) ?? "{}"),
       ])
       this.check()
-      if (output) states.set(targetId, output.state)
+      states.set(targetId, output.state)
       return {
         targetId,
         ok: true,
         steps,
-        value: output?.value,
+        value: output.value,
         pending: [],
         ...(this.image ? { [pixels]: this.image } : {}),
       }
     } catch (e) {
       const code = errorCode(controller.signal.reason ?? e)
-      const failedStep = this.validating ?? steps.length + 1
+      const failedStep = steps.length + 1
       let hint: string | undefined
       if (!this.pending) {
         hint = editorHint(code)
-        if (code === "STEP_LIMIT" && js)
+        if (code === "STEP_LIMIT")
           hint =
             "State was not saved. Check receipts and current UI. Do not replay writes. Return before device.remainingSteps runs out to save progress."
-        else if (code === "INVALID_ARGUMENT") hint = argumentHint(this.attempted, js)
+        else if (code === "INVALID_ARGUMENT") hint = argumentHint(this.attempted, this.current?.op)
         else if (
           this.attempted === "keyboard.press" &&
           (code === "UNSUPPORTED_ACTION" || code === "UNSUPPORTED_KEY")
@@ -328,6 +393,9 @@ export class Program {
             this.current?.op === "tap" || this.current?.op === "activate"
               ? "Check receipts and the current UI. For a non-clickable label inspect {clickable:true,containing:{name:'Label'}}. Confirm the unique row and check overlays. Never replay writes."
               : "Check receipts and the current screen. Do not replay writes."
+        else if (code === "STALE_NODE" && this.current?.recheck)
+          hint =
+            "Rechecked the selector once. No retry. Confirm the intended target and outcome before acting."
         else if (code === "WAIT_TIMEOUT")
           hint =
             "Wait expired the previous observation. Read the current screen before acting. Check earlier receipts and do not replay writes."
@@ -360,56 +428,77 @@ export class Program {
     }
   }
 
-  private async checkKey(key: unknown, profile?: Input) {
-    const caps = profile ?? (await this.invoke("describe", { targetId: this.targetId }, this))
+  private async checkKey(key: unknown) {
+    const caps = await this.invoke("describe", { targetId: this.targetId }, this)
     this.check()
     const supported = supportedKeys(caps.actions, caps.constraints)
     check(supported.length, "UNSUPPORTED_ACTION")
     check(isKeyboardKey(key) && supported.includes(key), "UNSUPPORTED_KEY")
-    return caps
   }
 
-  private async sequence(list: unknown, observations: unknown) {
-    check(observations === undefined || observations === "all" || observations === "last")
-    check(Array.isArray(list) && list.length > 0 && list.length <= maxSteps)
-    for (const [i, step] of list.entries()) {
-      this.validating = i + 1
-      this.attempted = record(step) ? step.op : undefined
-      validate(step, this.access, false)
-    }
-    // Reject unsupported keys and replacement before dispatching a prefix.
-    let profile: Input | undefined
-    for (const [i, step] of list.entries()) {
-      if (step.op !== "keyboard.press" && step.op !== "replaceText") continue
-      this.validating = i + 1
-      this.attempted = step.op
-      if (step.op === "keyboard.press") profile = await this.checkKey(step.params.key, profile)
-      else {
-        profile ??= await this.invoke("describe", { targetId: this.targetId }, this)
-        check(
-          Array.isArray(profile.actions) && profile.actions.includes(step.op),
-          "UNSUPPORTED_ACTION",
+  private async readAfterWrite(op: string, args: Input, read: () => Promise<Output>) {
+    const last = this.previous
+    delete this.previous
+    if (!last) return read()
+    const interval = intervalAfter(last, op, args)
+    if (!interval) return read()
+
+    const observing = op === "observe"
+    const typing = textSteps.includes(op)
+    const scrolling = !typing && (last.op === "swipe" || last.op === "scroll")
+    const readBudget = scrolling ? 800 : 300
+    const end = last.at + (observing ? readBudget : typing ? 500 : 1500)
+    let positions: unknown[] | undefined
+    let delay = last.at + interval - performance.now()
+    for (;;) {
+      if (delay > 0) await sleep(Math.ceil(delay), undefined, { signal: this.controller.signal })
+      this.check()
+      const view = await read()
+      const nodes = view.nodes
+      const now = performance.now()
+      delay = Math.min(interval, end - now)
+      if (delay <= 0 || !Array.isArray(nodes)) return view
+      // Android also marks the empty frame between windows as truncated.
+      // Retry a gap without ever treating a partial tree as a unique match.
+      if (view.truncated && nodes.length) return view
+      if (observing) {
+        if (view.image || args.filter || args.scope) return view
+        if (placeholder(nodes)) {
+          positions = undefined
+          continue
+        }
+      } else if (typing) {
+        // Only a missing focus can be transient. Preserve the existing checks
+        // for identity, explicit selectors and the insert-only IME grant.
+        const insert = op === "typeText" && args.target === undefined && view.imeReady === true
+        if (this.editor || insert || nodes.some((n) => n.editable && n.focused)) return view
+        if (
+          args.target &&
+          (nodes.length > 1 || (nodes.length === 1 && (!nodes[0].editable || !nodes[0].enabled)))
         )
-      }
+          return view
+        continue
+      } else if (!nodes.length) {
+        positions = undefined
+        continue
+      } else if (nodes.length > 1) return view
+
+      // A fling can keep moving even after the new rows become visible.
+      // Compare only bounds, never refs or labels. Keep the latest actual
+      // sample at the budget boundary rather than requiring a settled tree.
+      if (!scrolling || now >= last.at + readBudget) return view
+      const bounds = nodes.map((n) => n.bounds)
+      if (isDeepStrictEqual(positions, bounds)) return view
+      positions = bounds
+      delay = Math.min(100, last.at + readBudget - now)
     }
-    this.validating = undefined
-    let previous: Input | undefined
-    for (const step of list) {
-      const result = await this.step(step, false)
-      if (observations !== "last" || (step.op !== "observe" && step.op !== "wait")) continue
-      // Keep the last successful read on failure. Always keep receipts and
-      // the observation matching the single allowed screenshot.
-      if (previous) delete previous.observation
-      previous = result.image ? undefined : this.steps.at(-1)
-    }
-    return undefined
   }
 
-  private async step(raw: unknown, js: boolean) {
+  private async step(raw: unknown) {
     this.check()
     check(this.steps.length < maxSteps, "STEP_LIMIT")
     this.attempted = record(raw) ? raw.op : undefined
-    validate(raw, this.access, js)
+    validate(raw, this.access)
     const { op, ...args } = raw
     const row: Input = { op }
     this.current = row
@@ -421,6 +510,10 @@ export class Program {
       if (result[pixels]) {
         check(!this.image && result[pixels].length <= 2 * 1024 * 1024, "IMAGE_LIMIT")
         this.image = result[pixels]
+        if (this.mobile) {
+          row.observationId = result.observationId
+          row.image = result.image
+        }
         delete result[pixels]
       }
       if (result.matched === false || result.actionable === false)
@@ -447,7 +540,7 @@ export class Program {
         !this.image || !Array.isArray(args.include) || !args.include.includes("image"),
         "IMAGE_LIMIT",
       )
-      result = await read(op, args)
+      result = await this.readAfterWrite(op, args, () => read(op, args))
       if (args.until) {
         const node = unique(result)
         if (node.editable && node.focused) check(this.editor, "NO_FOCUSED_EDITOR")
@@ -468,6 +561,7 @@ export class Program {
       const actionId = randomUUID()
       row.actionId = actionId
       let intent: Input
+      let repeatTarget: unknown
       if (op === "act") {
         this.expectedEditor = undefined
         intent = args
@@ -475,10 +569,10 @@ export class Program {
       } else {
         if (op === "keyboard.press") await this.checkKey((args.params as Input).key)
         const view: Input =
-          cursor && args.target === undefined && typeof op === "string" && textSteps.includes(op)
+          cursor && args.target === undefined && textSteps.includes(op)
             ? cursor
-            : await read("observe", { filter: args.target })
-        if (typeof op === "string" && textSteps.includes(op)) {
+            : await this.readAfterWrite(op, args, () => read("observe", { filter: args.target }))
+        if (textSteps.includes(op)) {
           // An explicit selector still promises a unique match. The cursor
           // variant needs only the active editor, just like standalone act.
           if (args.target !== undefined) {
@@ -499,6 +593,8 @@ export class Program {
           }
         } else {
           const node = unique(view)
+          // Acquiring focus can relayout even the very same field.
+          if (!node.editable || node.focused) repeatTarget = args.target
           this.expectedEditor = undefined
           intent = {
             observationId: view.observationId,
@@ -513,13 +609,38 @@ export class Program {
       Object.assign(row, result)
       if (["dispatched", "matched", "rejected", "cancelled"].includes(String(result.status)))
         this.pending = undefined
+      if (
+        this.mobile &&
+        (op === "tap" || op === "activate") &&
+        result.code === "STALE_NODE" &&
+        result.status === "rejected" &&
+        result.injected !== true
+      ) {
+        // Only a selector can be resolved again. Rejected does not prove
+        // non-injection. Never retry the write or continue the script.
+        try {
+          const fresh = await read("observe", { filter: args.target })
+          const nodes = fresh.nodes
+          if (this.complete && Array.isArray(nodes)) {
+            const node = nodes.length === 1 ? nodes[0] : undefined
+            row.recheck = {
+              observationId: fresh.observationId,
+              matches: nodes.length,
+              ...(node ? { ref: node.ref, enabled: node.enabled, clickable: node.clickable } : {}),
+            }
+          }
+        } catch {
+          // A failed follow-up read must not mask the original receipt.
+          this.check()
+        }
+      }
       if (result.code) throw new ToolError(String(result.code))
       check(result.status === "dispatched" || result.status === "matched", "DISPATCH_NOT_CONFIRMED")
       this.lastDispatchedStep = this.steps.length + 1
+      if (this.mobile) this.previous = { at: performance.now(), op: row.op as string, repeatTarget }
     }
     this.bytes += Buffer.byteLength(JSON.stringify(result))
     check(this.bytes <= 256 * 1024, "OUTPUT_LIMIT")
-    if (!js && (op === "wait" || op === "observe")) row.observation = result
     this.steps.push(row)
     this.current = undefined
     return result
@@ -550,7 +671,7 @@ export class Program {
             check(Buffer.byteLength(JSON.stringify(output)) <= 65536, "OUTPUT_LIMIT")
             resolve({ state: JSON.stringify(output.state), value: output.value })
           } else {
-            const result = await this.step(JSON.parse(message.step), true)
+            const result = await this.step(JSON.parse(message.step))
             this.check()
             worker.postMessage(JSON.stringify(result))
           }

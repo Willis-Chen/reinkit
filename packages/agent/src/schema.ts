@@ -2,7 +2,7 @@ import { type AgentAccess, editorKeyNames } from "@reinkit/host"
 
 import type { BrowserProfile, Open } from "./arguments.js"
 import { maxSequenceKeys } from "./keyboard.js"
-import { type Modes, maxSteps, maxTime } from "./program.js"
+import { type Modes, maxTime, scrollAction, swipeAction } from "./program.js"
 
 type Fields = Record<string, unknown>
 const identifier = { type: "string", minLength: 1, maxLength: 160 }
@@ -114,7 +114,10 @@ export function schema(
   })
   const canRequestImage = (mobile && access.image) || profiles.some((p) => p.image)
   const rotate = rotation && !access.readOnly
+  const mobileCua = modes.cua && mobile && profiles.length === 0
+  const allowCancel = mobileCua && !access.readOnly
   const deviceOps = [
+    ...(mobileCua ? ["describe", "js_reset"] : []),
     "status",
     "connect",
     "disconnect",
@@ -192,14 +195,26 @@ export function schema(
       name: "device",
       description:
         "list shows shared IDs and sessions. connect returns target capabilities. Disconnect/reconnect invalidates refs and receipts." +
+        (mobileCua
+          ? " describe shows actions and constraints. js_reset forgets only JS state, not receipts."
+          : "") +
+        (allowCancel ? " cancel requires actionId and cannot undo sent input." : "") +
         (rotate
           ? " setRotation changes persistent settings; wait for actual rotation. Check describe.deviceOps."
           : ""),
       inputSchema: {
         ...object(
           {
-            op: { enum: ["list", ...deviceOps, ...(rotate ? ["setRotation"] : [])] },
+            op: {
+              enum: [
+                "list",
+                ...deviceOps,
+                ...(allowCancel ? ["cancel"] : []),
+                ...(rotate ? ["setRotation"] : []),
+              ],
+            },
             targetId,
+            ...(allowCancel ? { actionId: identifier } : {}),
             ...(rotate ? { actionId, rotation: { enum: [...rotations, "auto"] } } : {}),
           },
           ["op"],
@@ -209,6 +224,15 @@ export function schema(
             oneOf: [
               { properties: { op: { const: "list" } }, maxProperties: 1 },
               { properties: { op: { enum: deviceOps } }, required: ["targetId"], maxProperties: 2 },
+              ...(allowCancel
+                ? [
+                    {
+                      properties: { op: { const: "cancel" } },
+                      required: ["targetId", "actionId"],
+                      maxProperties: 3,
+                    },
+                  ]
+                : []),
               ...(rotate
                 ? [
                     {
@@ -425,103 +449,12 @@ export function schema(
   }
   const safety =
     " Selectors require a unique match. For a non-clickable label, select its clickable row with {clickable:true,containing:{name:'Edit'}}. No ref/index in selectors. Wait only for a needed condition. On failure read lastDispatchedStep, steps, readError and pending. Query uncertain receipts with wait. Never replay writes."
-  if (modes.sequence) {
-    const scope = { $ref: "#/$defs/scope" }
-    const observe = tools.find((t) => t.name === "observe")?.inputSchema.properties
-    const choices = [
-      object(
-        {
-          op: { const: "observe" },
-          settleMs: {
-            type: "integer",
-            minimum: 50,
-            maximum: 1000,
-            description:
-              "Wait for an unchanged complete tree. A brief gap restarts the timer. Nodes only. No completion guarantee.",
-          },
-          filter: selectorRef,
-          scope,
-          controlDetails: { type: "boolean" },
-          context: { type: "boolean" },
-          ...(observe?.compact ? { compact: observe.compact } : {}),
-          include: observe?.include,
-          ...(observe?.region ? { region: observe.region } : {}),
-        },
-        ["op"],
-      ),
-      ...["until", "gone", "since"].map((key) =>
-        object(
-          {
-            op: { const: "wait" },
-            [key]: key === "since" ? identifier : selectorRef,
-            ...(key === "since" ? { scope } : {}),
-            timeoutMs,
-          },
-          ["op", key],
-        ),
-      ),
-      ...(!access.readOnly
-        ? [
-            object({
-              op: { enum: mobile ? ["tap", "activate"] : ["activate"] },
-              target: selectorRef,
-            }),
-          ]
-        : []),
-      ...(!access.readOnly && access.text
-        ? [
-            object(
-              {
-                op: { enum: mobile ? ["typeText", "replaceText"] : ["typeText"] },
-                target: selectorRef,
-                text: { type: "string", minLength: 1, maxLength: 4096 },
-              },
-              ["op", "text"],
-            ),
-          ]
-        : []),
-      ...(canPress
-        ? [
-            object({ op: { const: "keyboard.press" }, target: selectorRef, ...press }, [
-              "op",
-              "version",
-              "params",
-            ]),
-          ]
-        : []),
-    ]
-    tools.push({
-      name: "sequence",
-      description:
-        "Run known steps in order on one target. See describe.program.steps. Omit target on text/key steps for the current focus. Use wait for a required condition. observations:'last' keeps the last read plus receipts and at most one PNG." +
-        (canPress ? " keyboard.press needs a supported key and the same focused editor." : "") +
-        safety,
-      inputSchema: {
-        ...object(
-          {
-            ...limits,
-            observations: { enum: ["all", "last"], default: "all" },
-            steps: { type: "array", items: { oneOf: choices }, minItems: 1, maxItems: maxSteps },
-          },
-          ["targetId", "steps"],
-        ),
-        $defs: {
-          selector,
-          scope: {
-            ...selector.properties.within,
-            description:
-              "One visible subtree for stability or change, nodes only. Observe with the same scope before wait.since. Independent of filter.",
-          },
-        },
-      },
-    })
-  }
   if (modes.cua)
     tools.push(
       {
         name: "js",
         description:
-          "QuickJS async body, await one step at a time (max 24). Check device.remainingSteps before a batch. Return successfully to save JSON state per target. No timers, imports, Node or network. device.describe(), device.observe({filter,include}) returns nodes, return device.view() for compact columns/rows with the same options (null if absent). Read immediately by default. settleMs requires a stable complete tree. device.wait({until|gone|since,timeoutMs}), device.step(sequenceStep). One authorized image per call." +
+          "QuickJS async body, await one step at a time (max 24). Check device.remainingSteps before a batch. Return successfully to save JSON state per target. No timers, imports, Node or network. device.describe(), device.observe({filter,include}) returns nodes, return device.view() for compact columns/rows with the same options (null if absent). settleMs requires a stable complete tree. device.wait({until|gone|since,timeoutMs}), device.step({op,...args}). One authorized image per call." +
           " For local change or stability use the same unique scope:{name:'Group'} in observe and wait({since,scope}). Nodes only. filter controls output separately." +
           (!access.readOnly
             ? " Use " +
@@ -535,7 +468,14 @@ export function schema(
               (canPress
                 ? ". device.press('Enter') or device.press(field,'Enter') if supported by program.steps and constraints.keyboardKeys"
                 : "") +
-              ". For describe.program.jsActions only: device.act({observationId,action,space?}). Other actions use the separate act tool."
+              ". device.act({observationId,action,space?}) only for program.jsActions. Other actions use act." +
+              (mobile
+                ? " Gesture examples: " +
+                  swipeAction +
+                  " or " +
+                  scrollAction +
+                  ". Mobile JS briefly waits for focus or a new target after writes. Read the result in this call. Use device.wait for a known loading condition."
+                : "")
             : "") +
           safety,
         inputSchema: object(
@@ -549,6 +489,10 @@ export function schema(
           "Forget this target's JS state only. Does not undo actions, restore refs or clear the action ledger.",
         inputSchema: object({ targetId }),
       },
+    )
+  if (mobileCua)
+    return tools.filter(
+      (t) => t.name !== "describe" && t.name !== "cancel" && t.name !== "js_reset",
     )
   if (!profiles.length) return tools
   // Keep the five-tool Web interface. Mixed catalogs advertise the union,

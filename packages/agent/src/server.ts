@@ -145,9 +145,13 @@ try {
   }
   if (access.image) args.shift()
   const modes: Modes = {}
-  while (direct && (args[0] === "--sequence" || args[0] === "--cua")) {
-    if (args.shift() === "--cua") modes.cua = true
-    else modes.sequence = true
+  if (direct && args[0] === "--cua") {
+    args.shift()
+    modes.cua = true
+    if (args.at(0) === "--brief") {
+      args.shift()
+      modes.brief = true
+    }
   }
   const apps: AppGrant[] = []
   const rotationTargets: string[] = []

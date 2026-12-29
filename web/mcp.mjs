@@ -9,7 +9,6 @@ async function start() {
       url: { type: "string" },
       origin: { type: "string", multiple: true },
       text: { type: "boolean" },
-      sequence: { type: "boolean" },
       cua: { type: "boolean" },
       headed: { type: "boolean" },
       viewport: { type: "string" },
@@ -49,7 +48,7 @@ async function start() {
       Object.assign(async () => shared, { profile: open.profile }),
     )
   }
-  const server = new DeviceMcp(targets, values.text, { sequence: values.sequence, cua: values.cua })
+  const server = new DeviceMcp(targets, values.text, { cua: values.cua })
   let buffer = ""
   let pending = 0
   let closed = false

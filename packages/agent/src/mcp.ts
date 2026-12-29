@@ -39,6 +39,7 @@ import {
   available,
   editorHint,
   errorCode,
+  gestureHint,
   type Modes,
   type Output,
   Program,
@@ -340,7 +341,7 @@ class BoundDevice {
       run?.check()
       const shot =
         image && !this.browser
-          ? await captureView(this.session, signal, region, bindIme, compact)
+          ? await captureView(this.session, signal, region, bindIme, compact, 1440)
           : undefined
       const view =
         sample?.view ??
@@ -978,8 +979,8 @@ export class DeviceMcp {
     text = false,
     options: Pick<AgentAccess, "image" | "readOnly"> & Modes = {},
   ) {
-    const { cua = false, sequence = false, ...access } = options
-    this.modes = { cua, sequence }
+    const { cua = false, brief = false, ...access } = options
+    this.modes = { cua, brief: cua && brief }
     this.access = { ...access, text }
     const bindings = [...targets.values()]
     for (const open of bindings) {
@@ -1035,34 +1036,80 @@ export class DeviceMcp {
     if (!record(params)) return error(-32602, "Invalid params")
     const tool = this.tools.find((t) => t.name === params.name)
     if (!tool) return error(-32602, "Unknown tool")
+    const args = params.arguments ?? {}
     try {
-      const args = params.arguments ?? {}
       check(record(args))
       keys(args, Object.keys(tool.inputSchema.properties))
       const result = await this.call(requestId, tool.name, args)
-      const { [pixels]: image, ...structuredContent } = result
-      const json = JSON.stringify(structuredContent)
+      const { [pixels]: image, ...full } = result
+      const brief = this.modes.brief && !this.profiles.size
+      // Successful JS calls have no unresolved actions. Retain the complete
+      // ledger for the MCP client without putting its UUIDs in model context.
+      const steps =
+        brief &&
+        tool.name === "js" &&
+        full.ok === true &&
+        Array.isArray(full.steps) &&
+        Array.isArray(full.pending) &&
+        !full.pending.length
+          ? full.steps
+          : undefined
+      const last = steps?.at(-1)
+      const visible = steps
+        ? {
+            targetId: full.targetId,
+            ok: true,
+            ops: steps.map((s) => s.op),
+            ...((last?.op === "observe" || last?.op === "wait") &&
+            (!record(full.value) || full.value.observationId !== last.observationId)
+              ? { observationId: last.observationId }
+              : {}),
+            value: full.value,
+          }
+        : full
+      // The script may discard the frame or read again after the PNG.
+      // Bind image coordinates to its own observation, never the next one.
+      if (brief && image) {
+        const frame =
+          tool.name === "js" && Array.isArray(full.steps) ? full.steps.find((s) => s.image) : full
+        if (frame && record(frame.image)) {
+          Object.assign(visible, {
+            image: {
+              ...frame.image,
+              space: "image",
+              observationId: frame.observationId,
+              actionable: frame === full ? full.actionable !== false : frame === last,
+            },
+          })
+        }
+      }
+      const json = JSON.stringify(visible)
       const content = [
         { type: "text", text: json },
         ...(image
           ? [{ type: "image", mimeType: "image/png", data: image.toString("base64") }]
           : []),
       ]
-      if (image)
-        check(
-          Buffer.byteLength(JSON.stringify({ content, structuredContent })) < 3900000,
-          "RESULT_TOO_LARGE",
-        )
-      return {
-        ...base,
-        result: {
-          content,
-          structuredContent,
-        },
+      // Some MCP clients prefer structuredContent over all content blocks,
+      // including the PNG. A multimodal result must reach them as one unit.
+      const payload = {
+        content,
+        ...(brief && image ? {} : { structuredContent: visible }),
+        ...(steps ? { _meta: { "reinkit/steps": steps } } : {}),
       }
+      if (image) check(Buffer.byteLength(JSON.stringify(payload)) < 3900000, "RESULT_TOO_LARGE")
+      return { ...base, result: payload }
     } catch (e) {
       const code = errorCode(e)
-      const hint = e instanceof ToolError ? editorHint(code) : undefined
+      const hint =
+        e instanceof ToolError
+          ? code === "INVALID_ARGUMENT" &&
+            tool.name === "act" &&
+            record(args) &&
+            record(args.action)
+            ? gestureHint(args.action.type)
+            : editorHint(code)
+          : undefined
       return {
         ...base,
         result: {
@@ -1076,9 +1123,21 @@ export class DeviceMcp {
 
   private async call(requestId: unknown, name: string, args: Input): Promise<Output> {
     const { targetId, surfaceId = "main" } = args
-    const program = name === "sequence" || name === "js"
-    if (!this.modes.cua && !this.modes.sequence) return this.invoke(name, args)
-    if (!program && name !== "js_reset") {
+    if (!this.modes.cua) return this.invoke(name, args)
+    // Standalone mobile CUA groups lifecycle operations under device.
+    if (name === "device" && !this.profiles.size) {
+      const { op, ...rest } = args
+      if (op === "describe" || op === "cancel" || op === "js_reset") {
+        id(targetId)
+        if (op === "cancel") {
+          check(!this.access.readOnly, "CONTROL_NOT_GRANTED")
+          id(rest.actionId)
+          keys(rest, ["targetId", "actionId"])
+        } else keys(rest, ["targetId"])
+        return this.call(requestId, op, rest)
+      }
+    }
+    if (name !== "js" && name !== "js_reset") {
       if (
         typeof targetId !== "string" ||
         name === "cancel" ||
@@ -1106,13 +1165,14 @@ export class DeviceMcp {
     id(surfaceId)
     check(open.profile || surfaceId === "main", "INVALID_SURFACE")
     check(!this.programs.has(requestId) && this.programs.size < 8, "PROGRAM_BUSY")
-    if (name === "js") check(typeof args.code === "string")
+    check(typeof args.code === "string")
     const run = new Program(
       targetId,
       surfaceId,
       { ...this.access, image: this.profiles.get(open)?.image ?? !!this.access.image },
       this.invoke.bind(this),
       args.timeoutMs,
+      !open.profile,
     )
     this.busy.add(targetId)
     this.programs.set(requestId, run)
@@ -1304,11 +1364,19 @@ export class DeviceMcp {
     )
     const result = await device.invoke(name, args, run)
     if (
-      (this.modes.cua || this.modes.sequence) &&
+      this.modes.cua &&
       (name === "describe" || name === "device") &&
       Array.isArray(result.actions)
-    )
-      result.program = available(result.actions, this.modes, result.constraints)
+    ) {
+      result.program = available(result.actions, result.constraints)
+      if (!this.profiles.size && Array.isArray(result.deviceOps))
+        result.deviceOps = [
+          ...result.deviceOps,
+          "describe",
+          "js_reset",
+          ...(this.access.readOnly ? [] : ["cancel"]),
+        ]
+    }
     return { targetId, ...(name === "device" ? { session: "open" } : {}), ...result }
   }
 

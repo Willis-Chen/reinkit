@@ -40,13 +40,12 @@ node web/mcp.mjs --url http://127.0.0.1:3000 --text
 | `--viewport` | 创建托管浏览器时设置视口，例如 `--viewport 1920x1080`。默认 1280 × 720，单位为 CSS 像素 |
 | `--headed` | 使用可见浏览器。人工操作前先让 Agent 停止写入，外部输入不会自动取得或撤销 ReinKit 控制权 |
 | `--text` | 开放输入、填表、选项选择和受限按键。默认关闭 |
-| `--sequence` | 开放单个目标和标签页内的结构化连续操作，默认关闭 |
-| `--cua` | 开放受限 QuickJS 的 js 和 js_reset，默认关闭。两种模式均沿用现有授权 |
+| `--cua` | 开放受限 QuickJS 的 js 和 js_reset，默认关闭，沿用现有授权 |
 | `--image` | 允许按需取当前视口 PNG。默认关闭。使用 `include:["image"]` 或 `include:["nodes","image"]`，旧版 `image:true` 仍可取图和节点。图片字节只走 MCP image 内容块 |
 | `--monitor` | 在本机 Monitor 共享未遮罩画面，默认只读。开启后立即启动目标 |
 | `--allow-takeover` | 与 `--monitor` 一起使用，允许操作员显式接管 |
 
-默认目标名为 `web`。下列五个工具始终可用。需要[连续操作和 JS](19-mcp.md#连续操作和-js)时，在启动命令中追加 `--sequence`、`--cua` 或两者。Web 点击用 activate，文本和按键还需 `--text`。JS 通过设备接口读取页面，无法直接访问 DOM、页面脚本、网络或宿主文件。
+默认目标名为 `web`。下列五个工具始终可用。需要[连续操作和 JS](19-mcp.md#连续操作和-js)时，在启动命令中追加 `--cua`。Web 点击用 activate，文本和按键还需 `--text`。JS 通过设备接口读取页面，无法直接访问 DOM、页面脚本、网络或宿主文件。
 
 1. `describe({targetId:"web"})` 查看允许的动作和当前 surfaces。省略 targetId 列出授权目标。
 2. `observe({targetId:"web",surfaceId:"main"})` 获取视口内控件、状态、坐标和 observationId。标签页 ID 按会话分配，已关闭的 ID 不复用。省略 surfaceId 指向最初的 main。新开或关闭页面后再 describe，明确选择下一页。
