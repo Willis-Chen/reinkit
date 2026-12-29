@@ -154,6 +154,12 @@ class NodeAccess(
                     child?.let { visit(it, "$path.$i", ref, depth + 1, redacted) }
                 }
                 if (node.childCount > 500) truncated = true
+                if (expanded && depth == 0 && Build.VERSION.SDK_INT in 31..32) {
+                    // Android 12 prefetches descendants asynchronously without a public opt-out.
+                    // Refresh the root without prefetch before the flag change clears the cache.
+                    // Only the round trip matters here, the root may already have disappeared.
+                    node.refresh()
+                }
             } finally {
                 node.recycle()
             }

@@ -135,13 +135,15 @@ try {
     await ui.wait(editor, { backend, gone: true, compact: true })
     const expanded = await ui.stable({ backend, compact: false, quietMs: 200 })
     assert(expanded.some((n) => n.description === editor.description))
+    // On API 26 a stable tree can still be hidden during an IME/window transition.
+    await ui.wait(editor, { backend, compact: false })
     const refs = new Set(expanded.map((n) => n.ref))
     assert(expanded.every((n) => !n.parent || refs.has(n.parent)))
     // Exercise back-to-back reads. Late Android prefetch results must not leak
     // across the mode switch, even when the screen never changes.
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 60; i++) {
       assert((await ui.find(editor, { backend, compact: false }))?.editable)
-      assert.equal(await ui.find(editor, { backend }), undefined)
+      assert.equal(await ui.find(editor, { backend }), undefined, `${backend} compact read ${i}`)
     }
     const original = await ui.tree({ backend })
     const full = await ui.tree({ backend, compact: false })
@@ -174,6 +176,7 @@ try {
   await ui.wait(editor)
   await ui.stable({ quietMs: 200 })
   for (const backend of ["app", "shell"]) {
+    await ui.wait(button, { backend })
     const node = await ui.find(button, { backend })
     assert(node?.clickable)
     const [x, y] = node.bounds

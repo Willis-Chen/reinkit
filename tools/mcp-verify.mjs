@@ -91,7 +91,14 @@ try {
   assert.equal(view.image.alignment, "bracketed")
   assert.equal(view.image.source, "display.snapshot")
   assert(!("streamId" in view.image))
-  if (!ios) assert.deepEqual([view.image.width, view.image.height], [view.width, view.height])
+  // Android screenshots start in screen pixels. MCP caps each requested footprint
+  // independently, so a narrow crop can contain more pixels than the scaled full view.
+  const checkSize = (image, width, height) => {
+    const scale = Math.min(1, 1440 / Math.max(width, height))
+    assert.equal(image.width, Math.max(1, Math.floor(width * scale)))
+    assert.equal(image.height, Math.max(1, Math.floor(height * scale)))
+  }
+  if (!ios) checkSize(view.image, view.width, view.height)
   assert.equal(view.nodes.length, 1)
   const [l, t, r, b] = view.nodes[0].bounds
   const action = {
@@ -177,7 +184,8 @@ try {
   const { image, observationId } = cropped.structuredContent
   assert.equal(image.alignment, "bracketed")
   assert(image.region.x >= l - 0.001 && image.region.y >= t - 0.001)
-  assert(image.width < view.image.width && image.height < view.image.height)
+  if (ios) assert(image.width < view.image.width && image.height < view.image.height)
+  else checkSize(image, region.width, region.height)
   const data = Buffer.from(cropped.content.find((c) => c.type === "image").data, "base64")
   assert.equal(data.readUInt32BE(16), image.width)
   assert.equal(data.readUInt32BE(20), image.height)

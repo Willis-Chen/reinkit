@@ -175,11 +175,16 @@ try {
     )
   }
   await sleep(900)
-  const detail = await call("observe", { context: true, controlDetails: true })
+  // The fixture's android:id/content container is omitted from the native compact tree.
+  const treeMode = ios ? {} : { compact: false }
+  const detail = await call("observe", { context: true, controlDetails: true, ...treeMode })
+  if (!ios) assert.equal(detail.compact, false)
   const withId = detail.nodes.find((n) => n.id)
   assert(withId, "native id")
   assert(
-    (await call("observe", { filter: { id: withId.id } })).nodes.some((n) => n.id === withId.id),
+    (await call("observe", { filter: { id: withId.id }, ...treeMode })).nodes.some(
+      (n) => n.id === withId.id,
+    ),
   )
   if (ios) assert(detail.context.visibleAppIds.includes(appId))
   else assert(detail.context.windowIds.length)
