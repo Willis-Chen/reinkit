@@ -22,6 +22,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
       ?? "ReinKit Monitor"
     let menu = NSMenu()
     let appMenu = NSMenu()
+    appMenu.addItem(
+      withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ","
+    ).target = self
+    appMenu.addItem(.separator())
     if Bundle.main.url(forResource: "reinkit", withExtension: nil) != nil {
       appMenu.addItem(
         withTitle: "启用 reinkit 命令行工具…", action: #selector(installCLI), keyEquivalent: ""
@@ -64,6 +68,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #if SMOKE
       Task { await smoke(monitor) }
     #endif
+  }
+
+  @objc private func showSettings() {
+    guard let window, window.attachedSheet == nil else { return }
+    window.makeKeyAndOrderFront(nil)
+    monitor.showsSettings = true
   }
 
   @objc private func installCLI() {

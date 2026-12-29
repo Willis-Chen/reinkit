@@ -1,9 +1,10 @@
-import { existsSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { isIPv6 } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
 import { AdbTransport } from "./android-adb.js"
 import { installAndroidCompanion, startAndroidShell } from "./android-runtime.js"
 import { HdcTransport } from "./hdc/transport.js"
+import { holdPluginFiles, installedEntry, readPlugins } from "./plugin-config.js"
 import { AndroidDevice } from "./session.js"
 
 export type CloudQuery = {
@@ -22,7 +23,7 @@ export type CloudItem = Pick<CloudQuery, "platform"> & {
 
 export interface CloudLease {
   readonly owned: boolean
-  /** Exact process names supplied only by a trusted, bundled provider. */
+  /** Exact process names supplied only by a trusted provider. */
   readonly androidAutomationProcesses?: readonly string[]
   /** UTC milliseconds. check() maintains the provider lease and updates this deadline. */
   readonly expiresAt: number
@@ -41,10 +42,55 @@ export interface CloudProvider {
 }
 
 // Only the trusted application entry supplies the bundle URL. Never load a module from IPC.
+export function hasBundledCloudProvider(entry: URL): boolean {
+  return entry.protocol === "file:" && existsSync(entry)
+}
+
 export async function loadCloudProvider(entry: URL): Promise<CloudProvider | undefined> {
-  if (entry.protocol !== "file:" || !existsSync(entry)) return
+  if (!hasBundledCloudProvider(entry)) return
   const plugin = await import(entry.href)
   return plugin.createProvider()
+}
+
+export async function loadConfiguredCloudProvider(
+  bundledEntry?: URL,
+  options: { retainFiles?: boolean } = {},
+): Promise<CloudProvider | undefined> {
+  if (bundledEntry && hasBundledCloudProvider(bundledEntry)) return loadCloudProvider(bundledEntry)
+  const enabled = [...readPlugins().values()].filter((plugin) => plugin.enabled)
+  if (enabled.length > 1)
+    throw new Error("Multiple cloudProvider plugins enabled. Disable all but one.")
+  if (!enabled[0]) return
+  const provider = await loadCloudProvider(installedEntry(enabled[0]))
+  if (
+    !provider ||
+    typeof provider.list !== "function" ||
+    typeof provider.login !== "function" ||
+    typeof provider.acquire !== "function" ||
+    typeof provider.close !== "function"
+  )
+    throw new Error("Invalid cloudProvider returned by createProvider()")
+  if (!options.retainFiles) return provider
+  const release = holdPluginFiles(enabled[0].id)
+  return {
+    list: (query) => provider.list(query),
+    login: (prompt, signal) => provider.login(prompt, signal),
+    acquire: (item) => provider.acquire(item),
+    async close() {
+      try {
+        await provider.close()
+      } finally {
+        release()
+      }
+    },
+  }
+}
+
+export function resolveCloudArtifacts(serviceDir: URL): URL {
+  const android = new URL("../android/", serviceDir)
+  return statSync(new URL("shell.apk", android), { throwIfNoEntry: false })?.isFile()
+    ? android
+    : new URL("../runtime/", serviceDir)
 }
 
 export type CloudConnection = {

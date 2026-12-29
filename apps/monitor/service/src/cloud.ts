@@ -6,6 +6,7 @@ import {
   type CloudProvider,
   type CloudQuery,
   prepareCloudConnection,
+  resolveCloudArtifacts,
 } from "@reinkit/host"
 import { companionIssue } from "./audio.js"
 import type { Command, Preview } from "./preview.js"
@@ -36,6 +37,7 @@ const notices: Record<string, string> = {
   TARGET_MISMATCH: "设备身份不匹配，已停止连接。",
   SHELL_DEPLOY_FAILED: "Shell 文件上传不完整，请重连。",
   SHELL_START_FAILED: "Shell 服务未能启动，请检查设备状态。",
+  RUNTIME_APK_MISSING: "应用内缺少 Android Runtime 组件，请使用完整发行版或先构建 Android APK。",
   UNSUPPORTED_USER: "当前仅支持 Android 用户 0。",
   "Non-root shell required": "设备需要非 Root 的 Android Shell。",
   UNSUPPORTED_ANDROID: "需要 Android 8.0 或更高版本。",
@@ -51,7 +53,13 @@ const prepare = (
   signal: AbortSignal,
   progress: (stage: "upload" | "start") => void,
 ) =>
-  prepareCloudConnection(item, address, new URL("../runtime/", import.meta.url), signal, progress)
+  prepareCloudConnection(
+    item,
+    address,
+    resolveCloudArtifacts(new URL(".", import.meta.url)),
+    signal,
+    progress,
+  )
 
 // A tile outlives a proxy. Each connection owns a fresh preview, stream and
 // input queue. Only the selection and display configuration survive a retry.
@@ -414,6 +422,11 @@ export class CloudWall {
     private readonly create: Create,
     private readonly resolve = prepare,
   ) {}
+
+  get idle() {
+    // A lease can be pending before its tile exists or still returning after removal.
+    return !this.tiles.size && !this.jobs.size
+  }
 
   devices() {
     return [...this.tiles].map(([targetId, tile]) => ({

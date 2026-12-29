@@ -40,7 +40,13 @@ export async function startAndroidShell(
   if (pid) return
   if (shellApk) {
     progress?.("upload")
-    const bytes = await readFile(shellApk)
+    let bytes: Buffer
+    try {
+      bytes = await readFile(shellApk)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("RUNTIME_APK_MISSING")
+      throw error
+    }
     await read(`mkdir -p ${home} && chmod 700 ${home}`)
     signal?.throwIfAborted()
     await adb.push(`${home}/entry.apk`, bytes)

@@ -32,13 +32,23 @@ tools/        跨模块检查与专用模拟器验证
 
 打开本地 iOS 模拟器即可选机，选中后由 Host 复用或按需启动 Runtime。USB iPhone 按 [iOS 接入](17-ios.md) 手动启动。iOS 申请 `display.stream`、`ui.observe` 和 `control`。只有实际操作时才获取写权，不探测麦克风。画质档位设置帧率和码率上限，编码尺寸取自主屏缓冲区。iOS 的手势在松开鼠标时提交。下节的 ADB 和音频操作仅适用于 Android。
 
+### 设置 → 插件
+
+在应用菜单中选「ReinKit Monitor → 设置…」（⌘,），或点击设备墙、单机视图工具栏右侧的齿轮。面板打开时读取当前用户的外置插件，显示 ID、包名和版本、能力及来源。将指针停在截断的来源上可查看完整内容。「刷新」只重新读取配置。
+
+- **安装插件时**，填入 npm 包名或版本规格，或点「选择本地…」选择包含 `package.json` 的目录或 `.tgz`。Registry 可留空使用 npm 默认配置，指定时使用不含凭据的 HTTP 或 HTTPS 地址。安装和更新需要 Monitor 的 PATH 中有 npm。插件具有当前用户的宿主权限，请只安装可信来源。
+- **首次安装默认启用**，也可勾选「安装后暂不启用」。一次只允许启用一个外置云真机插件，切换时先关闭原插件的开关。更新沿用原来源与启用状态，支持按项更新和全部更新。点击「移除…」需再次确认，移除本机安装和配置，保留原始安装包。
+- **随包内置插件始终优先**。没有内置插件、没有云真机卡片且无在途申请或归还时，面板保存后会立即重载，「添加设备 → 云真机」同步显示或隐藏。有卡片或申请、归还尚未完成时，原插件继续运行，橙色提示条会提醒退出并重新打开 Monitor。更新或移除不会主动归还设备，原插件正在使用的文件保留至它关闭。
+
+插件管理只通过本机桌面管道和 [CLI](../apps/cli/README.md#管理外置云真机插件) 开放。Swift 不持有 npm 安装逻辑，也不读写插件配置。service 将 `pluginList`、`pluginInstall`、`pluginUpdate`、`pluginSetEnabled`、`pluginRemove` 串行交给 Host，独立于设备操作。每条命令回复一个携带相同 `request` 的 `plugins` 事件，包含最新配置、`bundledCloud`、`restartRequired` 和可选的错误提示。启动时不推送插件清单，沿用 `cloudAvailable` 握手，未提供 `available` 时视为可用。热切换时先推送明确的可用状态，再回复清单。CLI 在进程外修改配置后请重启 Monitor，避免在云会话期间通过 CLI 替换正在使用的文件。
+
 ### 可选的云真机设备源
 
-发行包可在 `Contents/Resources/cloud-provider/index.mjs` 提供 `createProvider()`，实现 [Host 的 CloudProvider](../packages/host/src/cloud.ts)。插件和依赖随应用一起签名，拥有宿主权限。模块入口由发行方固定，不能从用户指令或网络指定。标准包不含插件，保留原有选机流程。
+启动时，service 调用 Host 的 `loadConfiguredCloudProvider`。如果存在随应用签名的 `Contents/Resources/cloud-provider/index.mjs`，优先加载该入口。标准包不含插件，按「设置 → 插件」中的配置加载当前用户唯一启用的 [cloudProvider](02-host-sdk.md#外置插件-v1)。入口由 Host 根据应用资源或已安装包清单确定，不能通过 IPC 指定任意模块。没有插件时沿用原有选机流程。加载失败时提示检查安装包和插件配置，保留其他设备源。
 
 1. 在「添加设备 → 云真机」选择 Android 或鸿蒙，搜索空闲设备或查看已有占用。切换条件后忽略旧页。查询和扫码都不申请设备。
 2. 用户添加当前页的一台设备后，插件返回带截止时间的占用。设备墙通过临时编号关联卡片和占用。新申请由插件自动续期，已有占用沿用原来的期限。地址与凭据不进入设备源配置。云设备暂不参与 MCP 共享。
-3. 选中时即时取址。Android 通过 ADB TCP 直连，Host 核对 Shell UID、硬件序列号和 API 版本。缺少 Shell 时只上传 `runtime/shell.apk` 并启动服务。首帧送到客户端后，才在后台检查并按需安装 `runtime/companion.apk`。同一设备卡片最多自动尝试一次。等待确认、取消或失败都不触发投屏重连。鸿蒙只连接 HDC Server 中设备键匹配的目标。投屏须满足[远程视频条件](18-harmony.md)。
+3. 选中时即时取址。Android 通过 ADB TCP 直连，Host 核对 Shell UID、硬件序列号和 API 版本。缺少 Shell 时只上传 `shell.apk` 并启动服务。首帧送到客户端后，才在后台检查并按需安装 `companion.apk`。Host 优先使用发行包的 `Contents/Resources/android/`，若其中缺少 `shell.apk`，两份 APK 均从同级 `runtime/` 读取。同一设备卡片最多自动尝试一次。等待确认、取消或失败都不触发投屏重连。鸿蒙只连接 HDC Server 中设备键匹配的目标。投屏须满足[远程视频条件](18-harmony.md)。
    - 仅当云设备插件声明了可结束的 Shell 辅助进程，且 Shell 和 UI 树都报告不可用时，Host 才在后台尝试释放占用。Host 检查系统是否有 UiAutomation 注册、目标序列号、当前 Shell 实例、设备占用、UID 2000、父进程 1 和完整进程名。仅命中一个候选时再核验并发送一次 TERM，随后重连节点树。系统注册信息不直接标明持有者，无法确认时不扩大清理范围。
    - 安装完成后检查 Companion 是否已连接。设置页在旧版 Shell 或接入失败时提供「更新并重启 Runtime」。用户确认后仅重启当前设备匹配的 Shell 实例，并保留设备占用。旧会话随之失效。若 Shell 缺少直接键盘输入能力或两端版本不匹配，此次更新也会在后台更新 Companion。
 4. [云设备墙](../apps/monitor/service/src/cloud.ts)独立检查每台设备的占用。临时断线后先关闭旧会话，按 1、2、4、8、16、30 秒间隔重新取址，收到视频帧后重置间隔。只保留选机和画质，不重放触控、输入、安装或旧观察。身份不匹配或缺少必要能力时停止自动重试。到期或转交后停用并移除卡片。

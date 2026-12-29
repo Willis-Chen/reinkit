@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, statSync } from "node:fs"
+import { parseArgs } from "node:util"
 import {
   AdbTransport,
   AndroidDevice,
@@ -8,9 +9,14 @@ import {
   harmonyDrivers,
   IOSDevice,
   installAndroidCompanion,
+  installPlugin,
   isHdcSource,
+  listPlugins,
+  removePlugin,
+  setPluginEnabled,
   startAndroidShell,
   stopAndroidShell,
+  updatePlugins,
 } from "@reinkit/host"
 import { runtimeAssets } from "./index.js"
 import { installMonitor } from "./monitor.js"
@@ -22,6 +28,10 @@ const usage = `ReinKit ${version}
   reinkit doctor
   reinkit monitor
   reinkit install monitor [ZIP] | web [chromium|firefox|webkit] | harmony [VERSION|JAR]
+  reinkit plugin list
+  reinkit plugin install <spec> [--registry <url>] [--disabled]
+  reinkit plugin update [id]
+  reinkit plugin enable|disable|remove <id>
   reinkit devices [adb://HOST:PORT | hdc://HOST:PORT | ios]
   reinkit android start|status|stop|restart|recover|companion TARGET
   reinkit mcp --stdio --view|--control|--text [--image] [--cua [--brief]] TARGET...
@@ -34,6 +44,50 @@ Install harmony defaults to hosScrcpy ${defaultHarmonyDriverVersion}.`
 
 function invalid(): never {
   throw new Error(usage)
+}
+
+async function plugin([action, ...args]: string[]) {
+  const [id] = args
+  switch (action) {
+    case "list":
+      if (args.length) invalid()
+      return printPlugins(listPlugins())
+    case "install": {
+      const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: { registry: { type: "string" }, disabled: { type: "boolean" } },
+      })
+      const [spec] = positionals
+      if (!spec || positionals.length !== 1) invalid()
+      return printPlugins([await installPlugin(spec, values)])
+    }
+    case "update":
+      if (args.length > 1) invalid()
+      return printPlugins(await updatePlugins(id))
+    case "enable":
+    case "disable":
+      if (!id || args.length !== 1) invalid()
+      return printPlugins([setPluginEnabled(id, action === "enable")])
+    case "remove":
+      if (!id || args.length !== 1) invalid()
+      removePlugin(id)
+      return console.log("Removed", id)
+    default:
+      invalid()
+  }
+}
+
+function printPlugins(plugins: ReturnType<typeof listPlugins>) {
+  console.log("Plugins:", plugins.length)
+  for (const p of plugins)
+    console.log(
+      " ",
+      p.id,
+      p.enabled ? "enabled" : "disabled",
+      `${p.package}@${p.version}`,
+      p.capabilities.join(","),
+    )
 }
 
 async function android(args: string[]) {
@@ -91,8 +145,15 @@ async function main() {
         console.log(asset, info.size, "bytes")
       }
       console.log("Package OK.")
+      try {
+        printPlugins(listPlugins())
+      } catch (error) {
+        console.log("Plugins:", (error as Error).message)
+      }
       return doctor()
     }
+    case "plugin":
+      return plugin(args)
     case "monitor":
       if (args.length) invalid()
       return console.log(await installMonitor(true))

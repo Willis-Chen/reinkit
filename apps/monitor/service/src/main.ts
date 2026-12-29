@@ -12,13 +12,13 @@ import {
   IOSDevice,
   type IOSDeviceInfo,
   isHdcSource,
-  loadCloudProvider,
   sharedBrowsers,
   startLocalAdbServer,
 } from "@reinkit/host"
 import { BrowserOwner, type CreateBrowser, creationError } from "./browser-owner.js"
 import { type CloudCommand, CloudWall } from "./cloud.js"
 import { deviceList, Fleet } from "./fleet.js"
+import { isPluginCommand, MonitorPlugins, type PluginCommand } from "./plugins.js"
 import { type Command, Preview } from "./preview.js"
 import type { Send } from "./video.js"
 import { BrowserWall, type WebRequest } from "./web.js"
@@ -84,23 +84,19 @@ let web: Awaited<ReturnType<typeof sharedBrowsers>> = []
 let webTimer: ReturnType<typeof setInterval> | undefined
 let scanning = Promise.resolve()
 
-let cloud: CloudWall | undefined
-try {
-  const provider = await loadCloudProvider(new URL("../cloud-provider/index.mjs", import.meta.url))
-  if (provider) {
-    cloud = new CloudWall(provider, cloudSend, () => publish().catch(pipeClosed), createPreview)
-    await cloudSend({ type: "cloudAvailable" })
-  }
-} catch {
-  await cloudSend({ type: "cloudWarning", message: "云真机插件加载失败，请检查安装包。" })
-}
+const plugins = new MonitorPlugins(
+  cloudSend,
+  (provider) =>
+    new CloudWall(provider, cloudSend, () => publish().catch(pipeClosed), createPreview),
+)
+await plugins.start()
 
-function publish() {
+function publish(): Promise<void> {
   const mobile = deviceList(sources, snapshots, ios)
   return send({
     type: "devices",
     ...mobile,
-    devices: [...mobile.devices, ...web, ...(cloud?.devices() ?? [])],
+    devices: [...mobile.devices, ...web, ...plugins.devices()],
   })
 }
 
@@ -195,13 +191,16 @@ try {
     const command:
       | (Command & { serial: string })
       | CloudCommand
+      | PluginCommand
       | WebRequest
       | CreateBrowser
       | { type: "startLocalAdb" }
       | { type: "webClose"; serial: string }
       | { type: "list"; webOnly?: boolean; sources?: string[]; refresh?: boolean } =
       JSON.parse(line)
-    if (command.type === "list") {
+    if (isPluginCommand(command)) {
+      plugins.dispatch(command)
+    } else if (command.type === "list") {
       if (command.webOnly) {
         ios = []
         webTimer ??= setInterval(pollWeb, 2000)
@@ -238,8 +237,8 @@ try {
       command.type === "cloudRelease" ||
       command.serial.startsWith("cloud://")
     ) {
-      void cloud
-        ?.dispatch(command as CloudCommand | (Command & { serial: string }))
+      void plugins
+        .dispatchCloud(command as CloudCommand | (Command & { serial: string }))
         .catch(() => input.close())
     } else if (command.serial.startsWith("web:")) {
       void browsers.dispatch(command).catch(() => input.close())
@@ -256,5 +255,5 @@ try {
   harmony.close()
   clearInterval(timer)
   discovery.close()
-  await Promise.all([fleet.close(), owner.close(), cloud?.close()])
+  await Promise.all([fleet.close(), owner.close(), plugins.close()])
 }

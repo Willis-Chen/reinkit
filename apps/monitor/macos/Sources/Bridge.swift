@@ -54,7 +54,19 @@ struct CloudItem: Decodable, Identifiable {
   var id: String { serial }
 }
 
+struct InstalledPlugin: Decodable, Identifiable {
+  struct Source: Decodable {
+    let local, spec, registry: String?
+  }
+  let id, package, version: String
+  let capabilities: [String]
+  let enabled: Bool
+  let source: Source
+}
+
 struct Event: Decodable {
+  let available, bundledCloud, restartRequired: Bool?
+  let plugins: [InstalledPlugin]?
   let items: [CloudItem]?
   let request, url: String?
   let total, pageSize: Int?

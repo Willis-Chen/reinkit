@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process"
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 
 const distribution = process.argv.includes("--distribution")
@@ -100,6 +108,14 @@ if (distribution) {
   for (const file of ["package.json", ...runtime.files])
     cpSync(join(ios, file), join(resources, "ios", file), { recursive: true })
   for (const dep of Object.keys(runtime.dependencies)) bundle(dep)
+
+  for (const module of ["shell", "companion"]) {
+    const apk = resolve(
+      root,
+      `../../../android/${module}/build/outputs/apk/debug/${module}-debug.apk`,
+    )
+    if (existsSync(apk)) cpSync(apk, join(resources, "android", `${module}.apk`))
+  }
 }
 
 const icons = join(build, "ReinKit.iconset")
