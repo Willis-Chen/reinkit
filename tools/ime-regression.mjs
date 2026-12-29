@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { setTimeout as sleep } from "node:timers/promises"
-import { AdbTransport, AndroidDevice, AndroidInput } from "@reinkit/host"
+import { AdbTransport, AndroidDevice, AndroidInput, uiViewport } from "@reinkit/host"
 
 const pkg = "dev.reinkit.companion"
 const ime = `${pkg}/.ui.ReinKitIme`
@@ -106,13 +106,14 @@ try {
     await shell(`am start -f 0x18000000 -n ${pkg}/.ui.UiFixtureActivity --es editor ${variant}`)
     // The editor can appear in the tree before its window accepts input.
     // Wait for the focused fixture and stable bounds instead of guessing a launch delay.
+    const editor = (nodes) =>
+      variant === "password"
+        ? nodes.find((n) => n.package === pkg && n.editable && n.sensitive && n.visible)
+        : field(nodes)
     let previous
     const target = await until(async () => {
       const { nodes, windows } = await invoke("ui.tree", { backend: "shell", allWindows: true })
-      const node =
-        variant === "password"
-          ? nodes.find((n) => n.package === pkg && n.editable && n.sensitive && n.visible)
-          : field(nodes)
+      const node = editor(nodes)
       if (
         !node ||
         node.windowId === previousWindow ||
@@ -128,7 +129,15 @@ try {
     }, `focused ${variant} fixture`)
     // On API 29 the accessibility focus can precede the end of the activity transition.
     await sleep(500)
-    await tap(target)
+    // The initial bounds can belong to a window still sliding in from off screen.
+    const { point, observationId } = await until(async () => {
+      const view = await observe()
+      const current = editor(view.nodes)
+      if (!current || current.windowId !== target.windowId) return
+      const point = uiViewport(view).center(current.bounds)
+      if (point) return { point, observationId: view.observationId }
+    }, `on-screen ${variant} editor`)
+    await act({ type: "tap", target: point }, observationId)
     await until(async () => {
       const status = await invoke("ime.status")
       if (!status.editing || status.package !== pkg) return false
