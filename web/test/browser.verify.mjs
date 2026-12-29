@@ -809,19 +809,21 @@ test("managed viewport applies to initial layout, screenshots and pointer coordi
 
 test("MCP shares surface, include, filters, wait, readBack and editor keys across Web and mobile", async (t) => {
   const { device, page } = await attached(t)
+  const phoneSurface = { surfaceId: "main", geometryVersion: 1, width: 1, height: 1 }
   const targets = new Map([
     ["web", device.binding(true, true)],
     [
       "phone",
       Object.assign(
         async () => ({
-          observe: async () => ({
-            surfaceId: "main",
-            observationId: "p",
-            width: 1,
-            height: 1,
-            nodes: [],
+          describe: async () => ({
+            runtimeId: "android",
+            sessionId: "fixture",
+            targetId: "phone",
+            surfaces: [phoneSurface],
+            capabilities: { "ui.observe": { state: "ready" } },
           }),
+          observe: async () => ({ ...phoneSurface, observationId: "p", nodes: [] }),
           close: async () => {},
         }),
         { platform: "android" },
