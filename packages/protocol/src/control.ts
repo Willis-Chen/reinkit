@@ -2,6 +2,7 @@ import { z } from "zod"
 import { mediaHeader } from "./media.js"
 
 export const MAX_CONTROL_BYTES = 1024 * 1024
+export const uiReads = new Set(["ui.tree", "ui.windows", "ui.find", "ui.wait", "ui.stable"])
 
 /** Ordered actions opt in to bounded receipt retention without ID reuse. */
 export function actionSequence(id: string) {
@@ -170,6 +171,7 @@ const methods = {
       version: id,
       mediaFormats: strings,
       maxMessageBytes: positive.max(MAX_CONTROL_BYTES),
+      uiChunks: z.literal(true).optional(),
     }),
   ],
   "session.open": [options.extend({ runtimeId: id }), lease],
@@ -186,6 +188,7 @@ const methods = {
       compact: z.boolean().optional(),
       streamId: id.optional(),
       maxImageBytes: positive.optional(),
+      uiChunks: z.literal(true).optional(),
     }),
     observation,
   ],
@@ -223,11 +226,14 @@ const methods = {
     mediaHeader.extend(ticket),
   ],
   "android.invoke": [
-    bound.extend({
-      operation: id,
-      params: z.record(id, z.unknown()),
-      controlEpoch: positive.optional(),
-    }),
+    bound
+      .extend({
+        operation: id,
+        params: z.record(id, z.unknown()),
+        controlEpoch: positive.optional(),
+        uiChunks: z.literal(true).optional(),
+      })
+      .refine((v) => !v.uiChunks || uiReads.has(v.operation)),
     z.record(id, z.unknown()),
   ],
   "media.configure": [track.extend({ options: z.record(id, z.unknown()) }), ack],
@@ -324,11 +330,57 @@ export function encodeRequest(input: Request): string {
   return text
 }
 const success = z.strictObject({ jsonrpc: rpc, id, result: z.unknown() })
+const chunk = z.strictObject({
+  jsonrpc: rpc,
+  method: z.literal("ui.chunk"),
+  params: z.strictObject({ id, index: nat, data: z.string().min(1) }),
+})
+const end = z.strictObject({ uiChunks: positive })
+
+// Only an opted-in, outstanding UI request owns a parts array. No partial result
+// reaches callers, even when notifications and other responses are interleaved.
+export function decodeServerFrame(
+  text: string,
+  lookup: (id: string) => Method | undefined,
+  parts: (id: string) => string[] | undefined,
+): Response | Notification | undefined {
+  const raw = parseText(text)
+  if (raw && typeof raw === "object") {
+    if ("method" in raw && raw.method === "ui.chunk") {
+      const { params } = validate(chunk, raw)
+      const list = parts(params.id)
+      if (!list || list.length !== params.index) throw new ProtocolError(-32600, "Invalid UI chunk")
+      list.push(params.data)
+      return
+    }
+    if ("id" in raw && typeof raw.id === "string" && !("error" in raw)) {
+      const list = parts(raw.id)
+      if (list?.length) {
+        const marker = validate(success, raw)
+        if (validate(end, marker.result).uiChunks !== list.length)
+          throw new ProtocolError(-32600, "Incomplete UI response")
+        const reply = validate(success, JSON.parse(list.join("")))
+        if (reply.id !== marker.id) throw new ProtocolError(-32600, "UI response mismatch")
+        return decodeReply(reply, lookup)
+      }
+      if (list && "result" in raw && end.safeParse(raw.result).success)
+        throw new ProtocolError(-32600, "Missing UI chunks")
+    }
+  }
+  return decodeReply(raw, lookup)
+}
+
 export function decodeServerMessage(
   text: string,
   lookup: (id: string) => Method | undefined,
 ): Response | Notification {
-  const raw = parseText(text)
+  return decodeReply(parseText(text), lookup)
+}
+
+function decodeReply(
+  raw: unknown,
+  lookup: (id: string) => Method | undefined,
+): Response | Notification {
   if (raw && typeof raw === "object") {
     if ("method" in raw) return validate(notification, raw)
     if ("error" in raw) return validate(failure, raw)

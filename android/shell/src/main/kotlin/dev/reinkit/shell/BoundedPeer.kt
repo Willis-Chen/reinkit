@@ -1,5 +1,7 @@
 package dev.reinkit.shell
 
+import android.os.ParcelFileDescriptor
+import com.google.gson.JsonParser
 import dev.reinkit.core.Rejection
 import dev.reinkit.ipc.IAppCapabilities
 import java.util.concurrent.Callable
@@ -16,10 +18,23 @@ import java.util.concurrent.TimeoutException
 internal class BoundedPeer(
     private val provider: IAppCapabilities,
 ) : IAppCapabilities by provider {
+    // Probe once per registered peer. Older companions only support the String transaction.
+    private val uiPipe by lazy {
+        JsonParser.parseString(provider.ui("ui.status", "{}")).asJsonObject["uiPipe"]?.asBoolean == true
+    }
+
     override fun ui(
         operation: String,
         params: String,
-    ): String = call(1800) { provider.ui(operation, params) }
+    ): String =
+        call(1800) {
+            if ((operation == "ui.tree" || operation == "ui.windows") && uiPipe) {
+                val input = provider.readUi(operation, params)
+                ParcelFileDescriptor.AutoCloseInputStream(input).bufferedReader().use { it.readText() }
+            } else {
+                provider.ui(operation, params)
+            }
+        }
 
     override fun platform(
         operation: String,

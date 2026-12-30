@@ -83,11 +83,12 @@ class UiSelector(
                 if (!matches(row)) return@filter false
                 if (ancestor != null) {
                     var item = row
-                    for (n in 0..48) {
+                    val seen = hashSetOf(row["ref"].asString)
+                    while (true) {
                         item = byRef[item["parent"]?.asString] ?: return@filter false
+                        if (!seen.add(item["ref"].asString)) return@filter false
                         if (ancestor.matches(item)) return@filter true
                     }
-                    return@filter false
                 }
                 true
             }
@@ -139,7 +140,6 @@ fun uiDelta(
     nodes: JsonArray,
     known: JsonArray,
 ): JsonObject {
-    require(known.size() <= 500)
     val missing = known.map { it.asString }.toMutableSet()
     val changed = JsonArray()
     val order = JsonArray()

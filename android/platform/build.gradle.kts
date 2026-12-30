@@ -26,4 +26,5 @@ android {
 
 dependencies {
     api(libs.gson)
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:${libs.versions.kotlin.get()}")
 }

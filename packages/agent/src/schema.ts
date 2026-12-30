@@ -34,7 +34,7 @@ const flatSelector = {
   ...object(
     {
       role: identifier,
-      id: { type: "string", minLength: 1, maxLength: 512 },
+      id: { type: "string", minLength: 1 },
       windowId: { type: "integer" },
       checked: { type: "boolean" },
       selected: { type: "boolean" },
@@ -42,7 +42,7 @@ const flatSelector = {
       longClickable: { type: "boolean" },
       scrollable: { type: "boolean" },
       editable: { type: "boolean" },
-      name: { type: "string", maxLength: 512 },
+      name: { type: "string" },
       focused: { type: "boolean" },
       enabled: { type: "boolean" },
     },
@@ -51,7 +51,7 @@ const flatSelector = {
   minProperties: 1,
 }
 const selectorRef = { $ref: "#/$defs/selector" }
-const anchor = object({ name: { type: "string", minLength: 1, maxLength: 512 } })
+const anchor = object({ name: { type: "string", minLength: 1 } })
 const selector = {
   ...flatSelector,
   properties: {
@@ -69,9 +69,9 @@ const selector = {
     within: {
       ...object(
         {
-          name: { type: "string", maxLength: 512 },
+          name: { type: "string" },
           role: identifier,
-          id: { type: "string", minLength: 1, maxLength: 512 },
+          id: { type: "string", minLength: 1 },
         },
         [],
       ),

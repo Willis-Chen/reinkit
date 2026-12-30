@@ -1,12 +1,13 @@
 import {
   type Binding,
-  decodeServerMessage,
+  decodeServerFrame,
   encodeRequest,
   type Failure,
   MAX_CONTROL_BYTES,
   type Method,
   paths,
   type Request,
+  uiReads,
   type WireParams,
   type WireResults,
 } from "@reinkit/protocol"
@@ -22,6 +23,7 @@ export class RemoteError extends Error {
 
 type Pending = {
   method: Method
+  parts?: string[]
   params: WireParams[Method]
   resolve: (result: WireResults[Method]) => void
   reject: (error: Error) => void
@@ -50,7 +52,12 @@ export class RuntimeClient {
       try {
         if (binary || !Buffer.isBuffer(bytes) || bytes.length > this.limit)
           throw new Error("Invalid control payload")
-        const msg = decodeServerMessage(bytes.toString(), (id) => this.pending.get(id)?.method)
+        const msg = decodeServerFrame(
+          bytes.toString(),
+          (id) => this.pending.get(id)?.method,
+          (id) => this.pending.get(id)?.parts,
+        )
+        if (!msg) return
         if ("method" in msg) {
           const event = msg.params
           this.requireBinding(event)
@@ -162,7 +169,15 @@ export class RuntimeClient {
       throw new Error("Already opening or bound")
     if ("sessionId" in params && method !== "session.resume") this.requireBinding(params)
     const id = String(this.nextId++)
-    const text = encodeRequest({ jsonrpc: "2.0", id, method, params } as Request)
+    const chunks =
+      this.negotiated?.uiChunks &&
+      (method === "observe" || ("operation" in params && uiReads.has(params.operation)))
+    const text = encodeRequest({
+      jsonrpc: "2.0",
+      id,
+      method,
+      params: chunks ? { ...params, uiChunks: true } : params,
+    } as Request)
     if (Buffer.byteLength(text) > this.limit) throw new RangeError("Request too large")
     const operationTimeout =
       "operation" in params
@@ -190,6 +205,7 @@ export class RuntimeClient {
       this.pending.set(id, {
         method,
         params: structuredClone(params),
+        ...(chunks ? { parts: [] } : {}),
         timer,
         resolve: (value) => resolve(value as WireResults[M]),
         reject,

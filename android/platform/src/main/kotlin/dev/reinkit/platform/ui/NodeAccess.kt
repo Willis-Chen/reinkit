@@ -56,11 +56,18 @@ class NodeAccess(
             includeUnimportant(false)
             restorePending = false
         }
-        if (!expanded) return traverse(method, params, target, false)
+
+        fun read() =
+            try {
+                traverse(method, params, target, expanded)
+            } catch (e: TreeReadFailure) {
+                result(false, e.code)
+            }
+        if (!expanded) return read()
         try {
             restorePending = true
             includeUnimportant(true)
-            return traverse(method, params, target, true)
+            return read()
         } finally {
             includeUnimportant(false)
             restorePending = false
@@ -84,29 +91,45 @@ class NodeAccess(
         val metadata = JsonArray()
         val response = result(true)
         val digest = MessageDigest.getInstance("SHA-256")
-        var budget = 120000
-        var visited = 0
-        var truncated = false
         var action: JsonObject? = null
         var hasRoot = false
 
-        fun visit(
-            node: AccessibilityNodeInfo,
-            path: String,
-            parent: String?,
-            depth: Int,
-            secure: Boolean,
-        ) {
-            try {
-                if (++visited > 500 || depth > 48 || budget <= 0) {
-                    truncated = true
-                    return
-                }
+        fun visit(rootNode: AccessibilityNodeInfo) {
+            hasRoot = true
+            walkNodes(
+                rootNode,
+                { it.childCount },
+                { node, i ->
+                    if (expanded && Build.VERSION.SDK_INT >= 33) {
+                        // Complete prefetch before restoring the default service flags.
+                        node.getChild(
+                            i,
+                            AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or
+                                AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE,
+                        )
+                    } else {
+                        node.getChild(i)
+                    }
+                },
+                { node ->
+                    try {
+                        if (node === rootNode && expanded && Build.VERSION.SDK_INT in 31..32) {
+                            // Drain Android 12's asynchronous prefetch before changing service flags.
+                            node.refresh()
+                        }
+                    } finally {
+                        node.recycle()
+                    }
+                },
+            ) { node, index, depth, ancestor ->
+                val parent = ancestor?.ref
+                val secure = ancestor?.sensitive == true
                 val redacted = secure || node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
                 val row = describe(node, depth, redacted)
                 digest.update(salt)
                 if (expanded) digest.update(1.toByte())
-                digest.update("$display/$path/$parent/${node.hashCode()}/".toByteArray())
+                // The parent ref already commits to the entire path.
+                digest.update("$display/${rootNode.windowId}/$index/$parent/${node.hashCode()}/".toByteArray())
                 val hash = digest.digest(row.toString().toByteArray()).copyOf(15)
                 val ref = (if (expanded) expandedPrefix else "$backend-") + Base64.getUrlEncoder().withoutPadding().encodeToString(hash)
                 if (!tree && (ref == target || (textFocus && node.isFocused && node.isEditable))) {
@@ -125,50 +148,18 @@ class NodeAccess(
 
                             else -> perform(node, method, params)
                         }
-                    return
+                    return@walkNodes null
                 }
                 row.addProperty("ref", ref)
                 if (parent != null) row.addProperty("parent", parent)
-                budget -= row.toString().length + 1
-                if (budget < 0) {
-                    truncated = true
-                    return
-                }
                 if (tree) nodes.add(row)
-                for (i in 0 until node.childCount.coerceAtMost(500)) {
-                    if (visited >= 500 || budget <= 0 || action != null) {
-                        truncated = action == null
-                        break
-                    }
-                    val child =
-                        if (expanded && Build.VERSION.SDK_INT >= 33) {
-                            // Complete prefetch before restoring the default service flags.
-                            node.getChild(
-                                i,
-                                AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID or
-                                    AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE,
-                            )
-                        } else {
-                            node.getChild(i)
-                        }
-                    child?.let { visit(it, "$path.$i", ref, depth + 1, redacted) }
-                }
-                if (node.childCount > 500) truncated = true
-                if (expanded && depth == 0 && Build.VERSION.SDK_INT in 31..32) {
-                    // Android 12 prefetches descendants asynchronously without a public opt-out.
-                    // Refresh the root without prefetch before the flag change clears the cache.
-                    // Only the round trip matters here, the root may already have disappeared.
-                    node.refresh()
-                }
-            } finally {
-                node.recycle()
+                Ancestor(ref, redacted)
             }
         }
         if (all || method == "ui.windows") {
             val list = windows(display)
-            if (list.size > 64) truncated = true
             try {
-                for (w in list.take(64)) {
+                for (w in list) {
                     val rect = Rect()
                     w.getBoundsInScreen(rect)
                     metadata.add(
@@ -184,10 +175,7 @@ class NodeAccess(
                     )
                     if (action == null && method != "ui.windows" && (tree || w.isActive)) {
                         val windowRoot = if (expanded && Build.VERSION.SDK_INT >= 33) w.getRoot(0) else w.root
-                        windowRoot?.let {
-                            hasRoot = true
-                            visit(it, w.id.toString(), null, 0, false)
-                        }
+                        visit(windowRoot ?: throw TreeReadFailure("UI_WINDOW_UNAVAILABLE"))
                     }
                 }
             } finally {
@@ -206,10 +194,7 @@ class NodeAccess(
                 } else {
                     root()
                 }
-            active?.let {
-                hasRoot = true
-                visit(it, it.windowId.toString(), null, 0, false)
-            }
+            active?.let(::visit)
         }
         if (!tree) return action ?: result(false, if (textFocus) "NO_EDITOR" else "STALE_NODE")
         if (!hasRoot && method != "ui.windows") return result(false, "NO_WINDOW")
@@ -217,7 +202,7 @@ class NodeAccess(
         if (method == "ui.tree" && params.has("compact")) response.addProperty("compact", !expanded)
         response.add("nodes", nodes)
         response.add("windows", metadata)
-        response.addProperty("truncated", truncated)
+        response.addProperty("truncated", false)
         return response
     }
 
@@ -234,11 +219,7 @@ class NodeAccess(
         depth: Int,
         redacted: Boolean,
     ): JsonObject {
-        val clazz =
-            n.className
-                ?.toString()
-                .orEmpty()
-                .take(180)
+        val clazz = n.className?.toString().orEmpty()
         val role =
             when {
                 n.isEditable -> "editable"
@@ -252,37 +233,15 @@ class NodeAccess(
             }
         val rect = Rect()
         n.getBoundsInScreen(rect)
-        val text =
-            if (redacted) {
-                ""
-            } else {
-                n.text
-                    ?.toString()
-                    .orEmpty()
-                    .take(512)
-            }
-        val desc =
-            if (redacted) {
-                ""
-            } else {
-                n.contentDescription
-                    ?.toString()
-                    .orEmpty()
-                    .take(512)
-            }
+        val text = if (redacted) "" else n.text?.toString().orEmpty()
+        val desc = if (redacted) "" else n.contentDescription?.toString().orEmpty()
         return JsonObject().apply {
             addProperty("windowId", n.windowId)
-            addProperty(
-                "package",
-                n.packageName
-                    ?.toString()
-                    ?.take(200)
-                    .orEmpty(),
-            )
+            addProperty("package", n.packageName?.toString().orEmpty())
             addProperty("depth", depth)
             addProperty("role", role)
             addProperty("className", clazz)
-            addProperty("id", n.viewIdResourceName?.take(280).orEmpty())
+            addProperty("id", n.viewIdResourceName.orEmpty())
             addProperty("text", text)
             addProperty("description", desc)
             addProperty("name", desc.ifEmpty { text })

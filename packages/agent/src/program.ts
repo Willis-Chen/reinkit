@@ -282,6 +282,7 @@ export class Program {
   private pending: string | undefined
   private worker: Worker | undefined
   private bytes = 0
+  private nodeBytes = 0
   private comparison?: Comparison
   private current: Input | undefined
   private attempted: unknown
@@ -639,7 +640,13 @@ export class Program {
       this.lastDispatchedStep = this.steps.length + 1
       if (this.mobile) this.previous = { at: performance.now(), op: row.op as string, repeatTarget }
     }
-    this.bytes += Buffer.byteLength(JSON.stringify(result))
+    // Public node arrays already passed visibility and redaction. Charge only
+    // other step data here so a large read can still be queried in the guest.
+    if (this.mobile && this.publicRead && Array.isArray(result.nodes)) {
+      const { nodes, ...metadata } = result
+      this.nodeBytes += Buffer.byteLength(JSON.stringify(nodes))
+      this.bytes += Buffer.byteLength(JSON.stringify(metadata))
+    } else this.bytes += Buffer.byteLength(JSON.stringify(result))
     check(this.bytes <= 256 * 1024, "OUTPUT_LIMIT")
     this.steps.push(row)
     this.current = undefined
@@ -668,12 +675,17 @@ export class Program {
             const output = JSON.parse(message.result)
             check(record(output.state), "INVALID_STATE")
             // Reject excessive nesting before the value enters the MCP transport.
-            check(Buffer.byteLength(JSON.stringify(output)) <= 65536, "OUTPUT_LIMIT")
-            resolve({ state: JSON.stringify(output.state), value: output.value })
+            const saved = JSON.stringify(output.state)
+            check(Buffer.byteLength(saved) <= 65536, "OUTPUT_LIMIT")
+            check(
+              Buffer.byteLength(JSON.stringify(output)) <= 65536 + this.nodeBytes,
+              "OUTPUT_LIMIT",
+            )
+            resolve({ state: saved, value: output.value })
           } else {
             const result = await this.step(JSON.parse(message.step))
             this.check()
-            worker.postMessage(JSON.stringify(result))
+            worker.postMessage({ json: JSON.stringify(result), nodeBytes: this.nodeBytes })
           }
         } catch (e) {
           reject(e)

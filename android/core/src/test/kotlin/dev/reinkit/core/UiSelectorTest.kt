@@ -1,5 +1,7 @@
 package dev.reinkit.core
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,5 +50,27 @@ class UiSelectorTest {
         assertEquals(listOf("x"), delta["removed"].asJsonArray.map { it.asString })
         assertEquals(listOf("b"), delta["added"].asJsonArray.map { it.asJsonObject["ref"].asString })
         assertEquals(listOf("r", "a", "b"), delta["order"].asJsonArray.map { it.asString })
+    }
+
+    @Test
+    fun deepAncestorAndLargeDeltaRetainTailReferences() {
+        val known = JsonArray()
+        val tree = JsonArray()
+        for (i in 0..2000) {
+            known.add("n$i")
+            tree.add(
+                JsonObject().apply {
+                    addProperty("ref", "n$i")
+                    if (i > 0) addProperty("parent", "n${i - 1}")
+                },
+            )
+        }
+        val selector = UiSelector(JsonParser.parseString("""{"ref":"n2000","ancestor":{"ref":"n0"}}""").asJsonObject)
+        assertEquals(listOf(tree[2000]), selector.select(tree))
+        val delta = uiDelta(tree, known)
+        assertEquals(known, delta["order"])
+        assertEquals(0, delta.getAsJsonArray("added").size())
+        tree[5].asJsonObject.addProperty("parent", "n2000")
+        assertEquals(emptyList(), selector.select(tree))
     }
 }

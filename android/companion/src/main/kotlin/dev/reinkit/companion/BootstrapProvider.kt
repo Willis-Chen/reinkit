@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
 import dev.reinkit.ipc.Bootstrap
@@ -70,6 +71,22 @@ class BootstrapProvider : ContentProvider() {
             authorized()
             return dev.reinkit.companion.ui.AppUi
                 .invoke(requireNotNull(context), operation, params)
+        }
+
+        override fun readUi(
+            operation: String,
+            params: String,
+        ): ParcelFileDescriptor {
+            require(operation == "ui.tree" || operation == "ui.windows")
+            // Keep the authorized invocation synchronous. Only its completed JSON crosses the pipe.
+            val bytes = ui(operation, params).toByteArray()
+            return openPipeHelper(Uri.EMPTY, "application/json", null, bytes) { output, _, _, _, data ->
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(output).use { it.write(data) }
+                } catch (e: java.io.IOException) {
+                    Log.w(TAG, "UI pipe closed: ${e.javaClass.simpleName}")
+                }
+            }
         }
 
         override fun platform(

@@ -336,6 +336,7 @@ internal class Sessions(
     }
 
     inner class Connection(
+        val sendPart: (String) -> Unit,
         val out: (String) -> Unit,
     ) {
         private val channel = ControlChannel(target, runtimeId, MediaHub.formats.values.toList())
@@ -370,7 +371,7 @@ internal class Sessions(
                             try {
                                 if (!closed) {
                                     val result = dispatch(req)
-                                    reply(req) { channel.complete(req, result) }
+                                    reply(req) { channel.complete(req, result, sendPart) }
                                 }
                             } catch (e: Exception) {
                                 reply(req) { channel.reject(req, reason(e)) }
@@ -533,7 +534,11 @@ internal class Sessions(
                     val query = obj("surfaceId" to surface.id)
                     if (p.has("compact")) query.add("compact", p["compact"])
                     val tree = if ("nodes" in include) ui.invoke("ui.tree", query) else null
-                    if (tree?.get("code")?.asString == "UNSUPPORTED_TREE_MODE") throw Rejection("UNSUPPORTED_TREE_MODE")
+                    // A transition without a root remains distinguishable from a failed traversal.
+                    if (tree != null && tree["ok"]?.asBoolean != true) {
+                        val code = tree["code"]?.asString ?: "UI_TREE_UNAVAILABLE"
+                        if (code != "NO_WINDOW") throw Rejection(code)
+                    }
                     val image =
                         if ("image" in include) {
                             screenshots.capture(surface, p["maxImageBytes"]?.asLong ?: Long.MAX_VALUE)

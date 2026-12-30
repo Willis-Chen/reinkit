@@ -64,15 +64,15 @@ export function selector(value: unknown, scoped = true): Input {
           record(v),
       )
       keys(v, ["name"])
-      check(typeof v.name === "string" && v.name.trim().length > 0 && v.name.length <= 512)
+      check(typeof v.name === "string" && v.name.trim().length > 0)
     } else if (k === "within") {
       check(Object.keys(value).length > 1 && record(v))
       keys(v, ["name", "role", "id"])
       selector(v, false)
     } else if (k === "role") id(v)
     else if (k === "windowId") check(Number.isSafeInteger(v))
-    else if (k === "id") check(typeof v === "string" && v.length > 0 && v.length <= 512)
-    else if (k === "name") check(typeof v === "string" && v.length <= 512)
+    else if (k === "id") check(typeof v === "string" && v.length > 0)
+    else if (k === "name") check(typeof v === "string")
     else check(typeof v === "boolean")
   }
   return value

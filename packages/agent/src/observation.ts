@@ -131,7 +131,7 @@ export function project(
   const detail =
     (record(scope) && scope.id !== undefined) || !!filter?.sibling || !!filter?.containing
   const parents: Nodes = detail && !controlDetails ? project(nodes, true) : safe
-  return matchNodes(safe, filter, true, parents, gone)
+  return matchNodes(safe, filter, true, parents, gone, nodes)
 }
 
 export function matchNodes(
@@ -140,6 +140,7 @@ export function matchNodes(
   aliases: boolean,
   parents = safe,
   gone = false,
+  hierarchy = parents,
 ) {
   if (!filter) return safe
   const { within, sibling, containing, ...target } = filter
@@ -181,9 +182,12 @@ export function matchNodes(
     )
   }
   if (!record(within)) return candidates
+  // Preserve native parent refs. Invisible nodes may connect visible endpoints
+  // but never match a selector or contribute their attributes to the result.
+  const links = new Map(hierarchy.filter((n) => n.sensitive !== true).map((n) => [n.ref, n.parent]))
   if (byRef.size !== parents.length) return []
   return candidates.filter((node) => {
-    // Only follow the public parent chain in this observation. No position fallback.
+    // Only follow the supplied parent chain in this observation. No position fallback.
     const seen = new Set([node.ref])
     let ref = node.parent
     let found = false
@@ -191,22 +195,22 @@ export function matchNodes(
       if (seen.has(ref)) return false
       seen.add(ref)
       const parent = byRef.get(ref)
-      if (!parent) break
-      if (matches(parent, within)) found = true
-      ref = parent.parent
+      if (parent && matches(parent, within)) found = true
+      ref = links.get(ref)
     }
     return found
   })
 }
 
-function subtree(safe: Nodes, scope: Input) {
+function subtree(safe: Nodes, scope: Input, hierarchy: Nodes = safe) {
   const roots = matchNodes(safe, scope, true)
   const [root] = roots
   check(root, "TARGET_NOT_FOUND")
   check(roots.length === 1, "AMBIGUOUS_TARGET")
   const children = new Map<string, string[]>()
   const refs = new Set<string>()
-  for (const node of safe) {
+  for (const node of hierarchy) {
+    if (node.sensitive === true) continue
     check(!refs.has(node.ref), "INCOMPLETE_TREE")
     refs.add(node.ref)
     if (typeof node.parent !== "string") continue
@@ -214,7 +218,7 @@ function subtree(safe: Nodes, scope: Input) {
     list.push(node.ref)
     children.set(node.parent, list)
   }
-  // Traverse public parent links only. Reject cycles instead of guessing the boundary.
+  // Follow parent links, returning only public nodes. Reject cycles instead of guessing the boundary.
   const included = new Set([root.ref])
   for (const parent of included) {
     for (const child of children.get(parent) ?? []) {
@@ -252,7 +256,7 @@ export function treeSummary(view: Observation, compareEditor = false, scope?: In
   const safe = project(view.nodes, true)
   const signature = publicSignature(view, safe)
   const local = scope
-    ? { key: scopeKey(scope), signature: publicSignature(view, subtree(safe, scope)) }
+    ? { key: scopeKey(scope), signature: publicSignature(view, subtree(safe, scope, view.nodes)) }
     : undefined
   // A fixed accessibility label can mask an edit. Keep the value out of the projection
   // and its digest out of wait.since, which compares the original public tree.

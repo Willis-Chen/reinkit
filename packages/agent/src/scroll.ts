@@ -83,7 +83,7 @@ export async function scrollTo(
     )
     const list = matches[0]
     if (!list || matches.length !== 1) return stop("SCROLL_CONTEXT_CHANGED")
-    const items = children(nodes, list)
+    const items = children(visible, list).filter((n) => n.visible === true)
     const ids = new Set(items.map((n) => n.ref))
     if (project(visible, true, request.until).some((n) => ids.has(n.ref))) return finish("matched")
     const content = signature({ ...view, nodes: visible.filter((n) => ids.has(n.ref)) })

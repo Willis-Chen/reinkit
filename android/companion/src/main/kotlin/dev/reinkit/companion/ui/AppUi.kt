@@ -69,6 +69,7 @@ object AppUi {
                         result(true).apply {
                             addProperty("app", service != null)
                             addProperty("nativeCompact", true)
+                            addProperty("uiPipe", true)
                             addProperty("ime", ime != null)
                             addProperty("editor", ime?.editing == true)
                         }

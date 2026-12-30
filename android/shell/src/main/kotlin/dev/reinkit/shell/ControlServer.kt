@@ -4,6 +4,7 @@ import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.util.Log
 import dev.reinkit.core.Control
+import dev.reinkit.core.Rejection
 import dev.reinkit.ipc.Bootstrap
 import dev.reinkit.shell.media.Sink
 import org.java_websocket.WebSocket
@@ -18,6 +19,7 @@ import org.java_websocket.handshake.ServerHandshakeBuilder
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
@@ -66,7 +68,7 @@ internal class ControlServer(
                         val bytes = ByteArray(frame.remaining())
                         frame.get(bytes)
                         socket.outputStream.write(bytes)
-                        peer.pending.updateAndGet { (it - bytes.size).coerceAtLeast(0) }
+                        peer.written(bytes.size)
                         if (ws.isFlushAndClose && ws.outQueue.isEmpty()) break
                     }
                 } catch (e: InterruptedException) {
@@ -112,6 +114,22 @@ internal class ControlServer(
             } catch (e: java.io.IOException) {
                 Log.d("ReinKitRuntime", "Peer closed")
             }
+        }
+
+        private val drained = Semaphore(0)
+
+        fun written(size: Int) {
+            pending.updateAndGet { (it - size).coerceAtLeast(0) }
+            if (drained.availablePermits() == 0) drained.release()
+        }
+
+        // Only a large UI read may wait for its own frames to drain. Keep the normal
+        // queue bound and fail the request if the peer stops reading.
+        private fun sendPart(text: String) {
+            while (pending.get() > 2 * 1024 * 1024) {
+                if (!drained.tryAcquire(2, TimeUnit.SECONDS)) throw Rejection("UI_TRANSFER_TIMEOUT")
+            }
+            if (!send(text)) throw Rejection("UI_TRANSFER_FAILED")
         }
 
         @Synchronized override fun send(text: String): Boolean {
@@ -191,7 +209,7 @@ internal class ControlServer(
             val grant = ticket
             if (grant == null) {
                 socket.soTimeout = 25000
-                connection = sessions.Connection { send(it) }
+                connection = sessions.Connection(::sendPart) { send(it) }
             } else {
                 socket.soTimeout = 0
                 release = sessions.media.claim(grant, this)

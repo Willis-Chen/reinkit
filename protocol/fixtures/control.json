@@ -1,4 +1,9 @@
 {
+  "uiChunk": {
+    "jsonrpc": "2.0",
+    "method": "ui.chunk",
+    "params": { "id": "q1", "index": 0, "data": "a中😀" }
+  },
   "snapshotTicket": {
     "blobId": "pic",
     "mimeType": "image/png",
@@ -47,7 +52,8 @@
         "runtimeId": "r1",
         "version": "0.1",
         "mediaFormats": ["video/avc", "audio/mp4a-latm"],
-        "maxMessageBytes": 1048576
+        "maxMessageBytes": 1048576,
+        "uiChunks": true
       }
     ],
     "session.open": [
@@ -325,6 +331,17 @@
     ]
   },
   "bad": [
+    ["observe", { "runtimeId": "r1", "sessionId": "s1", "surfaceId": "main", "uiChunks": "true" }],
+    [
+      "android.invoke",
+      {
+        "runtimeId": "r1",
+        "sessionId": "s1",
+        "operation": "app.install",
+        "params": {},
+        "uiChunks": true
+      }
+    ],
     ["observe", { "runtimeId": "r1", "sessionId": "s1", "surfaceId": "main", "compact": "false" }],
     [
       "android.invoke",

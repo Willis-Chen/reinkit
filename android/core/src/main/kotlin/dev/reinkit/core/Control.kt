@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
+import com.google.gson.JsonPrimitive
 import com.google.gson.Strictness
 
 data class Request(
@@ -69,13 +70,44 @@ object Control {
     fun success(
         request: Request,
         result: JsonObject,
-    ): String =
-        encode(
+        sendPart: ((String) -> Unit)? = null,
+    ): String {
+        val message =
             JsonObject().apply {
+                addProperty("jsonrpc", "2.0")
                 addProperty("id", request.id)
                 add("result", result)
-            },
-        )
+            }
+        val text = json.toJson(message)
+        if (text.toByteArray().size <= MAX_BYTES) return text
+        if (sendPart == null || request.params["uiChunks"]?.asBoolean != true) throw Rejection("RESPONSE_TOO_LARGE")
+
+        // Split a single serialized snapshot, never repeat a read. Allow for JSON escaping
+        // (up to six bytes per UTF-16 unit), and keep surrogate pairs in the same message.
+        var offset = 0
+        var index = 0
+        while (offset < text.length) {
+            var end = offset + minOf(text.length - offset, MAX_BYTES / 7)
+            if (end < text.length && text[end - 1].isHighSurrogate()) end--
+            val part =
+                JsonObject().apply {
+                    addProperty("id", request.id)
+                    addProperty("index", index++)
+                    addProperty("data", text.substring(offset, end))
+                }
+            sendPart(
+                encode(
+                    JsonObject().apply {
+                        addProperty("method", "ui.chunk")
+                        add("params", part)
+                    },
+                ),
+            )
+            offset = end
+        }
+        message.add("result", JsonObject().apply { addProperty("uiChunks", index) })
+        return encode(message)
+    }
 
     fun failure(
         error: RpcError,
@@ -160,6 +192,7 @@ object Control {
                     addProperty("runtimeId", runtimeId)
                     addProperty("version", version)
                     addProperty("maxMessageBytes", MAX_BYTES)
+                    addProperty("uiChunks", true)
                     add("mediaFormats", json.toJsonTree(mediaFormats.distinct().filter { it in offered }))
                 },
             )
@@ -304,7 +337,8 @@ private object Params {
             "control.release" to { fields("controlEpoch") && number("controlEpoch", 1) },
             "observe" to
                 {
-                    fields("surfaceId", "include", "maxImageBytes", "compact") &&
+                    fields("surfaceId", "include", "maxImageBytes", "compact", "uiChunks") &&
+                        (!has("uiChunks") || get("uiChunks") == JsonPrimitive(true)) &&
                         id("surfaceId") &&
                         (!has("compact") || (get("compact").isJsonPrimitive && getAsJsonPrimitive("compact").isBoolean)) &&
                         (!has("include") || list("include", setOf("image", "nodes", "editor", "ime"))) &&
@@ -329,7 +363,14 @@ private object Params {
             "events.subscribe" to { fields("types", "afterSeq") && list("types", events) && (!has("afterSeq") || number("afterSeq")) },
             "events.ack" to { fields("seq") && number("seq") },
             "android.invoke" to {
-                fields("operation", "params", "controlEpoch") && id("operation") && child("params") { keySet().none { it.isEmpty() } } &&
+                fields("operation", "params", "controlEpoch", "uiChunks") && id("operation") &&
+                    child("params") { keySet().none { it.isEmpty() } } &&
+                    (
+                        !has("uiChunks") || (
+                            get("uiChunks") == JsonPrimitive(true) &&
+                                get("operation").asString in setOf("ui.tree", "ui.windows", "ui.find", "ui.wait", "ui.stable")
+                        )
+                    ) &&
                     (!has("controlEpoch") || number("controlEpoch", 1))
             },
             "media.configure" to { fields("streamId", "options") && id("streamId") && child("options") { keySet().none { it.isEmpty() } } },

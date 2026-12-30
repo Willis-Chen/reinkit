@@ -31,6 +31,7 @@ bridge.dispose()
 
 // Only completed host steps consume this advisory count. Program still enforces the limit.
 let remaining = workerData.maxSteps
+let nodeBytes = 0
 const budget = vm.newFunction("remainingSteps", () => vm.newNumber(remaining))
 vm.setProp(vm.global, "remainingSteps", budget)
 budget.dispose()
@@ -89,15 +90,16 @@ function pump() {
     if (vm.typeof(status.value) !== "string") return port?.postMessage({ error: "INVALID_OUTPUT" })
     const result = vm.getString(status.value)
     return port?.postMessage(
-      Buffer.byteLength(result) <= 65536 ? { result } : { error: "OUTPUT_LIMIT" },
+      Buffer.byteLength(result) <= 65536 + nodeBytes ? { result } : { error: "OUTPUT_LIMIT" },
     )
   }
   if (!queued) return port?.postMessage({ error: "UNRESOLVED_PROMISE" })
   const { json, promise } = queued
-  port?.once("message", (reply: string) => {
+  port?.once("message", (reply: { json: string; nodeBytes: number }) => {
+    nodeBytes = reply.nodeBytes
     queued = undefined
     remaining--
-    const handle = vm.newString(reply)
+    const handle = vm.newString(reply.json)
     promise.resolve(handle)
     handle.dispose()
     pump()

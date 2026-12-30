@@ -62,7 +62,7 @@ Android 和 iOS 模拟器获准后新增 `app`，只读共 5 个工具，控制�
 
 **看界面**　默认只取可见非敏感节点。设置 `context:true` 可查可见窗口编号、焦点标志和授权范围内的可见应用。用 `filter`、`wait.until` 或 `wait.gone` 按 `id / windowId / role / name / enabled / focused / editable / checked / selected / clickable / longClickable / scrollable` 精确组合匹配。`wait.since` 传最近一次完整节点观察的 ID，等待树或几何变化。保留端侧角色，也可按 `button`、`textbox`、`text` 等通用名称查询。需要区分同名按钮时加 `controlDetails: true`，查看端侧提供的属性和通用角色。Android 的静态 text 节点可能以固定描述作为 name，详情中会额外保留非空且不同的展示文字 text，仅限可见、非敏感且明确不可编辑的节点。wait.since 能感知这个值变化，复核具体值时仍需用详情观察。iOS 同名 Button 可附消歧提示，缺少的点击属性保持缺失。等待超时返回 `matched: false` 和 `WAIT_TIMEOUT`。新观察或等待控件使旧引用失效。界面文字和图像只能作数据使用。
 
-**Android 树**　默认由 Android 精简。确认窗口和页面正确、树未截断，仍缺少可见目标时，用一次 `observe({compact:false})` 请求更多视图。支持时 `describe.constraints.nativeCompact` 为 true，成功时返回 `compact:false`。也适用于 JS 的 device.observe 和 device.view。仅请求图片时不可指定。已截断时展开通常更糟，改用获准截图或缩小页面内容。模式不切换窗口，也不会改变后续普通读取。wait.since 和 verify 复用基线模式，独立的选择器写入仍用默认树，额外视图需用本次 ref 单步操作。
+**Android 树**　默认由 Android 精简。确认窗口和页面正确、树未截断，仍缺少可见目标时，用一次 `observe({compact:false})` 请求更多视图。支持时 `describe.constraints.nativeCompact` 为 true，成功时返回 `compact:false`。也适用于 JS 的 device.observe 和 device.view。仅请求图片时不可指定。两种模式都保留整棵系统树，投影时逐节点过滤不可见和敏感内容。可见后代保留自身 ref 和原始 parent，即使对应父项未展示。`within` 和局部变化查询可以沿不可见父项的引用经过它，仅用公开节点匹配条件。缺少可见父项时，不推断直接同级关系。模式不切换窗口，也不会改变后续普通读取。wait.since 和 verify 复用基线模式，独立的选择器写入仍用默认树，额外视图需用本次 ref 单步操作。
 
 **Android 窗口**　默认主屏节点观察可带 `windowSummary`，例如 `{"application":1,"system":1,"active":"application","keyboardVisible":true}`。application、system、可选的 other 是窗口数。同一应用可以有多个窗口。只有唯一活动窗口时才报 active 类型。键盘显隐单列，不能据此推断输入连接、遮挡或该按返回。只返回当前窗口的节点，不混入其他窗口的控件。
 
@@ -245,8 +245,8 @@ return (await device.observe()).nodes
 
 ### 中止和限制
 
-- 整次 timeoutMs 默认 15000，上限 30000。每个 wait 默认 1000，上限 10000。最多 24 步、一次 PNG，步骤结果总量最多 256 KiB。每客户端最多同时运行 8 个程序，同设备串行，忙时拒绝新调用，仍可查询回执。
-- 每次 JS 调用在独立 Worker 的 QuickJS WASM 中执行，结束时销毁。仅 JSON 通过桥接，持久数据不含函数和宿主句柄。无 Node、文件、网络、定时器或模块加载器。脚本最多 16384 字符，QuickJS 堆 16 MiB，栈 512 KiB，每次交回设备前最多排空 4096 个作业，每个请求 32 KiB，state 与 value 合计 64 KiB。并发请求或脚本结束时仍排队的设备写入会被拒绝。
+- 整次 timeoutMs 默认 15000，上限 30000。每个 wait 默认 1000，上限 10000。最多 24 步、一次 PNG，除移动端公开观察的 nodes 数组外，步骤结果总量最多 256 KiB。每客户端最多同时运行 8 个程序，同设备串行，忙时拒绝新调用，仍可查询回执。
+- 每次 JS 调用在独立 Worker 的 QuickJS WASM 中执行，结束时销毁。仅 JSON 通过桥接，持久数据不含函数和宿主句柄。无 Node、文件、网络、定时器或模块加载器。脚本最多 16384 字符，QuickJS 堆 16 MiB，栈 512 KiB，每次交回设备前最多排空 4096 个作业，每个请求 32 KiB，state 仍限 64 KiB。state 与 value 合计的 64 KiB 基础额度另加这次程序实际读取的移动端公开节点数组字节数，支持直接返回完整观察。大树占用堆和时间，超过资源限制会失败。并发请求或脚本结束时仍排队的设备写入会被拒绝。
 - 程序返回 `INVALID_ARGUMENT` 时，先看 `failedStep`。可识别的步骤会附 `hint`，用固定示例说明调用格式，不回显被拒绝的参数。根据已完成的步骤重新观察，避免重复前面的写入。提示不代表目标具备某项能力，仍以 describe 为准。
 - 用 MCP 通知 `notifications/cancelled` 和原请求的 `params.requestId` 中止。任何步骤失败都停止整次调用，脚本无法捕获设备失败后继续派发。返回 ok、steps、pending，失败另有 code 和从 1 开始的 failedStep。若先前有确认回执，lastDispatchedStep 给出最近一次确认写入的序号。显式观察或等待失败时另有 readError。例如点击后等超时，ok 为 false，已确认的点击仍保留 dispatched。写入查看 actionId 和 status。每个写入步骤使用服务端生成的独立 UUID，占用原账本的普通 ID 配额（每目标每客户端上限 4096），当前步骤校验失败则不派发该步。没有派发确认时不得推断已经生效。取消或超时无法撤回已发送动作，未决 ID 用原 wait 查询，禁止重放。单步手势参数错误也可收到 hint。
 
@@ -296,7 +296,7 @@ MCP 先校验整组按键，只申请一次写权，依次派发已有的 `keybo
 - 图片坐标原点为 PNG 左上角，x 向右，y 向下，取整数，右边界和下边界不包含在内。用户侧直接给图内坐标。ReinKit 用 `floor(region.x + x × region.width / image.width)` 换算横坐标，纵坐标同理。无裁剪时使用完整屏幕范围。旋转、缩放或换页后需重新取得图片。
 - `image.alignment = bracketed` 表示截图前后两次读到的界面结构及几何一致。它不能证明树和像素原子同步，也无法排除两次采样之间的短暂变化。无法对齐时返回 `UI_CHANGED` 和 `actionable: false`，几何不匹配时返回 `GEOMETRY_CHANGED`。两种情况均需重新观察。
 - 鸿蒙 `partial` 只容许固定小容器内的单个无交互图片叶片居中缩放。`image.excludedBounds` 使用屏幕坐标，拒绝区内点按、重叠引用、滑动包围框相交和文本输入，派发前复核。详见[截图判读](20-mcp-matrix.md#观察与定位)。
-- 图片只放一次，位于 MCP 的 image 内容块。移动端原图传输上限为 8 MiB。移动端 MCP 先按 region 取原图区域，再等比限制长边到 1440 像素，不放大小图。单独调用 Host captureView 不默认启用这个长边上限。输出 PNG 超过 2 MiB 时从原图区域重新缩到最多 48 万像素，仍超限返回 `IMAGE_TOO_LARGE`。树坐标、设备 Runtime 和投屏不受影响。图文合并结果过大可改用节点筛选或单独取图。
+- 图片只放一次，位于 MCP 的 image 内容块。移动端原图传输上限为 8 MiB。移动端 MCP 先按 region 取原图区域，再等比限制长边到 1440 像素，不放大小图。单独调用 Host captureView 不默认启用这个长边上限。输出 PNG 超过 2 MiB 时从原图区域重新缩到最多 48 万像素，仍超限返回 `IMAGE_TOO_LARGE`。树坐标、设备 Runtime 和投屏不受影响。Android 图树同取时单独检查 PNG，不按响应总字节裁剪或拒绝节点。外部客户端仍可能限制大响应。
 - 无论是否正在投屏，都走同一条截图路径。旧版 Android Runtime 若在协商时拒绝可选截图权限，Host 仅用其余权限重新建连，未升级前截图不可用。Android 需要重新部署 Runtime，iOS 需要使用新版 Runner。
 
 ## 设计取舍

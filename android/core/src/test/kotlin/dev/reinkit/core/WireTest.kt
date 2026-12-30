@@ -73,6 +73,33 @@ class WireTest {
     }
 
     @Test
+    fun largeUiResponseIsOneSnapshotOrAnExplicitError() {
+        val fixture = fixture("control")
+        val params = fixture["calls"].asJsonObject["observe"].asJsonArray[0].asJsonObject
+        val part = fixture.getAsJsonObject("uiChunk")
+        val text = part.getAsJsonObject("params")["data"].asString.repeat(300000)
+        val result = JsonObject().apply { addProperty("text", text) }
+        val legacy = Control.decode(request("observe", params))
+        assertEquals("RESPONSE_TOO_LARGE", assertFailsWith<Rejection> { Control.success(legacy, result) }.reason)
+        params.addProperty("uiChunks", true)
+        val req = Control.decode(request("observe", params))
+        val joined = StringBuilder()
+        var count = 0
+        val marker =
+            Control.success(req, result) { frame ->
+                check(frame.toByteArray().size <= Control.MAX_BYTES)
+                val data = parse(frame).getAsJsonObject("params")["data"].asString
+                part.getAsJsonObject("params").addProperty("index", count++)
+                part.getAsJsonObject("params").addProperty("data", data)
+                assertEquals(part, parse(frame))
+                joined.append(data.toByteArray().toString(Charsets.UTF_8))
+            }
+        check(count > 1)
+        assertEquals(count, parse(marker).getAsJsonObject("result")["uiChunks"].asInt)
+        assertEquals(result, parse(joined.toString())["result"])
+    }
+
+    @Test
     fun badInputs() {
         val cases = fixture("control")
         for (entry in cases["bad"].asJsonArray) {

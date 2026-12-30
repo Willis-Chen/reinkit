@@ -789,12 +789,104 @@ test("Web profile limits raw actions and prevents stale cross-tab writes", async
   assert.equal(h.actions.length, 1)
 })
 
-test("bounded output keeps earlier receipts and suppresses later writes", async (t) => {
+test("large native projections survive MCP, JS, expanded mode and invisible parents", async (t) => {
+  const name = "文字😀".repeat(300)
+  const nodes = [
+    { ...node, ref: "list", name: "List", role: "list" },
+    ...Array.from({ length: 3000 }, (_, i) => ({
+      ...button,
+      name: `row ${i}`,
+      ref: `item${i}`,
+      parent: "list",
+    })),
+    { ...button, name: "private", ref: "hidden", visible: false, parent: "list" },
+    { ...button, name: "unsafe", ref: "secret", sensitive: true, parent: "list" },
+    {
+      ...button,
+      ref: "tail",
+      name,
+      description: name,
+      text: `${name}!`,
+      editable: false,
+      parent: "hidden",
+    },
+  ]
+  const h = await fixture(t, { nativeCompact: true, sample: () => ({ nodes }) })
+  for (const query of [{}, { compact: false, controlDetails: true }]) {
+    const read = await h.request("observe", query)
+    const view = JSON.parse(read.content[0].text)
+    assert(Buffer.byteLength(read.content[0].text) > 256 * 1024)
+    assert.equal(view.nodes.length, 3002)
+    assert.equal(view.nodes.at(-1).name, name)
+    assert.equal(view.nodes.at(-1).parent, "hidden")
+    assert.equal(view.nodes.at(-1).text, query.controlDetails ? `${name}!` : undefined)
+    assert(!/private|unsafe/.test(read.content[0].text))
+    const js = await h.js(`return device.observe(${JSON.stringify(query)})`)
+    assert.equal(js.ok, true, js.code)
+    assert.deepEqual(js.value.nodes, view.nodes)
+  }
+  const tail = await h.js(
+    "const v=await device.observe({controlDetails:true});return v.nodes.at(-1)",
+  )
+  assert.equal(tail.value.ref, "tail")
+  const match = await h.call("observe", { filter: { name, within: { name: "List" } } })
+  assert.deepEqual(
+    match.nodes.map((n) => n.ref),
+    ["tail"],
+  )
+  const hidden = await h.call("observe", { filter: { name, within: { name: "private" } } })
+  assert.deepEqual(hidden.nodes, [])
+  assert.equal(
+    (await h.js('await device.observe();state.value="x".repeat(70000)')).code,
+    "OUTPUT_LIMIT",
+  )
+  assert.equal((await h.js('return "x".repeat(70000)')).code, "OUTPUT_LIMIT")
+})
+
+test("Android can return an image and a large visible tree together", async (t) => {
+  const name = "字".repeat(700000)
   const h = await fixture(t, {
-    sample: (i) =>
-      i === 2 ? { nodes: [{ ...button, ref: "big", name: "x".repeat(270000) }] } : {},
+    access: { image: true },
+    sample: () => ({
+      nodes: [
+        { ...button, name, ref: "long" },
+        { ...button, ref: "last" },
+      ],
+    }),
   })
-  const r = await h.steps([tap, { op: "observe" }, tap])
+  const read = await h.request("observe", { include: ["nodes", "image"] })
+  assert.equal(read.content[1].type, "image")
+  assert.equal(read.structuredContent.nodes[0].name, name)
+  assert.equal(JSON.parse(read.content[0].text).nodes.at(-1).ref, "last")
+})
+
+test("scoped changes follow hidden links without matching private names", async (t) => {
+  const h = await fixture(t, {
+    sample: (i) => ({
+      nodes: [
+        { ...node, role: "group", ref: "root", name: "Item" },
+        { ...node, role: "group", ref: "skip", parent: "root", visible: false, name: `hide${i}` },
+        { ...button, ref: "inside", parent: "skip", name: i < 3 ? "Old" : "New" },
+      ],
+    }),
+  })
+  const scope = { name: "Item" }
+  const before = await h.steps([{ op: "observe", scope }])
+  const since = before.steps[0].observationId
+  const r = await h.steps([{ op: "wait", since, scope, timeoutMs: 1000 }])
+  assert.equal(r.ok, true)
+  assert.equal(r.value[0].observationId, "o3")
+  assert.deepEqual(
+    r.value[0].nodes.map((n) => n.name),
+    ["Item", "New"],
+  )
+})
+
+test("bounded non-tree output keeps earlier receipts and suppresses later writes", async (t) => {
+  const h = await fixture(t, {
+    windows: async () => ({ complete: true, windows: [{ name: "x".repeat(270000) }] }),
+  })
+  const r = await h.steps([tap, { op: "observe", context: true }, tap])
   assert.equal(r.code, "OUTPUT_LIMIT")
   assert.equal(r.failedStep, 2)
   assert.equal(r.steps[0].actionId, h.actions[0].actionId)

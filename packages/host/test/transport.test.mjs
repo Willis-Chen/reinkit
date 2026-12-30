@@ -15,10 +15,14 @@ const { calls, event } = fixture("control")
 const { track, audio, frames } = fixture("media")
 const binding = { runtimeId: "r1", sessionId: "s1" }
 
-async function loopback(t, { override, wrongHeader = false, wrongLength = false, playback } = {}) {
-  const [hello, expected] = calls.hello.map((message) =>
+async function loopback(
+  t,
+  { override, wrongHeader = false, wrongLength = false, legacy = false, playback } = {},
+) {
+  const [hello, expected] = structuredClone(calls.hello).map((message) =>
     playback ? { ...message, mediaFormats: [...message.mediaFormats, "audio/raw"] } : message,
   )
+  if (legacy) delete expected.uiChunks
   const messages = []
   const events = []
   const server = createServer((req, res) => {
@@ -397,4 +401,43 @@ test("bad frame terminates only the track", async (t) => {
   media.send(Buffer.from([1, 2]))
   await assert.rejects(video.frames.next(), /Invalid/)
   assert.deepEqual(await client.request("control.acquire", binding), { controlEpoch: 4 })
+})
+
+test("UI reads negotiate multipart results and preserve the last node over 1 MiB", async (t) => {
+  const tail = { ref: "tail", name: "末尾", role: "text", parent: "first" }
+  const nodes = [{ ref: "first", role: "list", name: "中".repeat(400000) }, tail]
+  for (const legacy of [true, false]) {
+    const { client } = await loopback(t, {
+      legacy,
+      override: ({ request, ws, reply }) => {
+        if (!["observe", "android.invoke"].includes(request.method)) return
+        assert.equal(request.params.uiChunks, legacy ? undefined : true)
+        const result = { ...calls.observe[1], nodes: legacy ? [tail] : nodes }
+        if (legacy) {
+          reply(result)
+          return true
+        }
+        const id = request.id
+        const text = JSON.stringify({ jsonrpc: "2.0", id, result })
+        let index = 0
+        for (let i = 0; i < text.length; i += 100000)
+          ws.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "ui.chunk",
+              params: { id, index: index++, data: text.slice(i, i + 100000) },
+            }),
+          )
+        reply({ uiChunks: index })
+        return true
+      },
+    })
+    for (const [method, params] of [
+      ["observe", calls.observe[0]],
+      ["android.invoke", { ...binding, operation: "ui.tree", params: {} }],
+    ]) {
+      const result = await client.request(method, params)
+      assert.deepEqual(result.nodes, legacy ? [tail] : nodes)
+    }
+  }
 })

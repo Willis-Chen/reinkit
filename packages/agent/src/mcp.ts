@@ -1097,7 +1097,10 @@ export class DeviceMcp {
         ...(brief && image ? {} : { structuredContent: visible }),
         ...(steps ? { _meta: { "reinkit/steps": steps } } : {}),
       }
-      if (image) check(Buffer.byteLength(JSON.stringify(payload)) < 3900000, "RESULT_TOO_LARGE")
+      // Android limits the PNG independently. Do not charge the complete UI tree
+      // (including its structuredContent copy) against the image budget.
+      if (image && this.targets.get(String(args.targetId))?.platform !== "android")
+        check(Buffer.byteLength(JSON.stringify(payload)) < 3900000, "RESULT_TOO_LARGE")
       return { ...base, result: payload }
     } catch (e) {
       const code = errorCode(e)

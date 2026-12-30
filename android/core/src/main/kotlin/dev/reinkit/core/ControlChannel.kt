@@ -73,9 +73,10 @@ class ControlChannel(
     fun complete(
         req: Request,
         result: JsonObject,
+        sendPart: ((String) -> Unit)? = null,
     ): String {
         check(pending[req.id] === req)
-        val reply = Control.success(req, result)
+        val reply = Control.success(req, result, sendPart)
         if (req.method == "session.open" || req.method == "session.resume") {
             require(result["runtimeId"]?.asString == runtimeId && result["targetId"]?.asString == targetId)
             val id = result["sessionId"]

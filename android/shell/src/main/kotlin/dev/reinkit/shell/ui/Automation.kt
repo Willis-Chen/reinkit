@@ -53,7 +53,7 @@ internal class Automation(
         try {
             val config = checkNotNull(instance.serviceInfo)
             config.flags =
-                // Ask Android to build the semantic hierarchy before our traversal budget applies.
+                // Ask Android to build the semantic hierarchy before traversal.
                 (config.flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()) or
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS

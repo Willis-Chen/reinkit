@@ -10,8 +10,12 @@ function serve(socket: Readable, output: Writable, peer: DeviceMcp) {
   let pending = 0
   function reply(value: unknown) {
     if (!value || socket.destroyed) return
+    // One complete observation may exceed the backlog bound on its own.
+    if (output.writableLength > 4 * 1024 * 1024) {
+      socket.destroy()
+      return
+    }
     if (!output.write(`${JSON.stringify(value)}\n`)) socket.pause()
-    if (output.writableLength > 4 * 1024 * 1024) socket.destroy()
   }
   socket.setEncoding("utf8")
   output.on("drain", () => socket.resume())

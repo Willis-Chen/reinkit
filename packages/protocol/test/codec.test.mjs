@@ -5,6 +5,7 @@ import {
   actionSequence,
   decodeFrame,
   decodeRequest,
+  decodeServerFrame,
   decodeServerMessage,
   encodeFrame,
   encodeRequest,
@@ -160,4 +161,27 @@ test("skip dependent pictures after gaps and reject replay", () => {
   assert.equal(read(5, false), undefined)
   assert.ok(read(6, true).discontinuity)
   assert.throws(() => read(6, true))
+})
+
+test("only ordered, complete and correlated UI parts resolve a request", () => {
+  const { uiChunk } = fixture("control")
+  const parts = []
+  const frame = (msg) =>
+    decodeServerFrame(
+      JSON.stringify(msg),
+      () => "observe",
+      (id) => (id === "q1" ? parts : undefined),
+    )
+  const marker = { ...envelope, result: { uiChunks: 1 } }
+  assert.throws(() => frame(marker), /Missing/)
+  assert.throws(() => frame({ ...uiChunk, params: { ...uiChunk.params, id: "other" } }), /Invalid/)
+  assert.equal(frame(uiChunk), undefined)
+  assert.throws(() => frame(uiChunk), /Invalid/)
+  assert.throws(() => frame({ ...envelope, result: { uiChunks: 2 } }), /Incomplete/)
+  parts[0] = JSON.stringify({ ...envelope, result: calls.observe[1], id: "other" })
+  assert.throws(() => frame(marker), /mismatch/)
+  parts[0] = JSON.stringify({ ...envelope, result: {} })
+  assert.throws(() => frame(marker), /Invalid/)
+  parts[0] = JSON.stringify({ ...envelope, result: calls.observe[1] })
+  assert.deepEqual(frame(marker).result, calls.observe[1])
 })
