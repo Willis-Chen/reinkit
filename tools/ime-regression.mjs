@@ -48,8 +48,17 @@ try {
   let mode
   const field = (nodes) =>
     nodes.find((n) => n.package === pkg && n.name === "ReinKit editor" && n.visible && n.editable)
+  // IME transitions can briefly leave a listed window without a root.
+  // A missing tree cannot confirm that the keyboard was dismissed.
+  const readWindows = () =>
+    until(async () => {
+      const tree = await invoke("ui.tree", { backend: "shell", allWindows: true })
+      if (tree.code === "UI_WINDOW_UNAVAILABLE" || tree.code === "NO_WINDOW") return
+      assert.equal(tree.ok, true, tree.code)
+      return tree
+    }, "readable editor and IME windows")
   async function panel() {
-    const tree = await invoke("ui.tree", { backend: "shell", allWindows: true })
+    const tree = await readWindows()
     const window = tree.windows.find((w) => w.ime)
     return tree.nodes.filter(
       (n) =>
@@ -112,7 +121,7 @@ try {
         : field(nodes)
     let previous
     const target = await until(async () => {
-      const { nodes, windows } = await invoke("ui.tree", { backend: "shell", allWindows: true })
+      const { nodes, windows } = await readWindows()
       const node = editor(nodes)
       if (
         !node ||
